@@ -1,8 +1,15 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
 import { fetchAvailableModels, type AiProxyStatus } from '../lib/aiClient';
 import { AI_PROVIDER_PRESETS } from '../lib/defaults';
-import type { AiSettings } from '../types';
+import type { AiSettings, ReasoningEffort } from '../types';
+
+const REASONING_OPTIONS: Array<{ value: ReasoningEffort; label: string; hint: string }> = [
+  { value: 'default', label: '模型默认', hint: '不传该参数，兼容全部模型' },
+  { value: 'low', label: '快速 (low)', hint: '大幅提速省余额，推荐日常练琴问答' },
+  { value: 'high', label: '深度 (high)', hint: '更细致推理，适合复杂乐理拆解' },
+  { value: 'max', label: '极限 (max)', hint: '最高思考强度，等待时间较长' },
+];
 
 interface SettingsModalProps {
   open: boolean;
@@ -12,10 +19,171 @@ interface SettingsModalProps {
   onSave: (next: AiSettings) => void;
 }
 
+interface ModelComboInputProps {
+  label: string;
+  value: string;
+  models: string[];
+  onChange: (next: string) => void;
+}
+
+function ModelComboInput({ label, value, models, onChange }: ModelComboInputProps) {
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [filterActive, setFilterActive] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+        setFilterActive(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setDropdownOpen(false);
+        setFilterActive(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc, true);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc, true);
+    };
+  }, [dropdownOpen]);
+
+  const query = value.trim().toLowerCase();
+  const visibleModels =
+    filterActive && query
+      ? models.filter((m) => m.toLowerCase().includes(query))
+      : models;
+
+  return (
+    <div className="relative space-y-1" ref={wrapRef}>
+      <span className="block font-medium text-[var(--text-secondary)]">{label}</span>
+      <div className="relative flex items-center">
+        <input
+          type="text"
+          value={value}
+          onFocus={() => {
+            if (models.length > 0) {
+              setFilterActive(false);
+              setDropdownOpen(true);
+            }
+          }}
+          onChange={(e) => {
+            onChange(e.target.value);
+            if (models.length > 0) {
+              setFilterActive(true);
+              setDropdownOpen(true);
+            }
+          }}
+          className="mono-num w-full rounded-md border bg-[var(--bg-inset)] py-2 pl-2.5 pr-8 text-xs text-[var(--text-primary)]"
+          style={{ borderColor: dropdownOpen ? 'var(--accent)' : 'var(--border-subtle)' }}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            if (models.length === 0) return;
+            setFilterActive(false);
+            setDropdownOpen((prev) => !prev);
+          }}
+          disabled={models.length === 0}
+          title={models.length > 0 ? `从已拉取的 ${models.length} 个模型中选择` : '先点击下方「拉取当前账号可用模型」'}
+          aria-label={`展开${label}列表`}
+          className="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+        >
+          <ChevronDown
+            className="h-3.5 w-3.5"
+            style={{
+              transform: dropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+              transition: 'transform 160ms var(--ease-out)',
+            }}
+          />
+        </button>
+      </div>
+
+      {dropdownOpen && models.length > 0 && (
+        <div
+          role="listbox"
+          aria-label={`${label}候选项`}
+          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-52 overflow-y-auto rounded-lg border py-1"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)',
+            boxShadow: 'var(--shadow-popover)',
+          }}
+        >
+          {visibleModels.length === 0 ? (
+            <div className="px-3 py-2 text-[11px] text-[var(--text-muted)]">
+              没有匹配「{value}」的模型（可直接自定义输入，或
+              <button
+                type="button"
+                onClick={() => setFilterActive(false)}
+                className="ml-1 text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                显示全部 {models.length} 个
+              </button>
+              ）
+            </div>
+          ) : (
+            visibleModels.map((modelId) => {
+              const selected = modelId === value;
+              return (
+                <button
+                  key={modelId}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onChange(modelId);
+                    setDropdownOpen(false);
+                    setFilterActive(false);
+                  }}
+                  className="mono-num flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{
+                    color: selected ? 'var(--accent)' : 'var(--text-primary)',
+                    backgroundColor: selected ? 'var(--accent-soft)' : 'transparent',
+                  }}
+                >
+                  <span className="truncate">{modelId}</span>
+                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function getCachedModels(baseUrl: string): string[] {
+  try {
+    const raw = sessionStorage.getItem(`tbgh:models:${baseUrl.trim()}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function setCachedModels(baseUrl: string, list: string[]) {
+  try {
+    sessionStorage.setItem(`tbgh:models:${baseUrl.trim()}`, JSON.stringify(list));
+  } catch {
+    // ignore sessionStorage quota/privacy errors
+  }
+}
+
 export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: SettingsModalProps) {
   const [draft, setDraft] = useState<AiSettings>(settings);
   const [showKey, setShowKey] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
+  const [models, setModels] = useState<string[]>(() => getCachedModels(settings.baseUrl));
   const [fetchingModels, setFetchingModels] = useState(false);
   const [modelHint, setModelHint] = useState<string | null>(null);
 
@@ -24,7 +192,9 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
     if (!open) return;
     setDraft(settings);
     setShowKey(false);
-    setModelHint(null);
+    const cached = getCachedModels(settings.baseUrl);
+    setModels(cached);
+    setModelHint(cached.length > 0 ? `已缓存 ${cached.length} 个可用模型，点击上方模型框可选择` : null);
   }, [open, settings]);
 
   useEffect(() => {
@@ -47,7 +217,8 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
     try {
       const list = await fetchAvailableModels(draft);
       setModels(list);
-      setModelHint(`已拉取 ${list.length} 个可用模型`);
+      setCachedModels(draft.baseUrl, list);
+      setModelHint(`已拉取 ${list.length} 个可用模型，点击上方模型框下拉箭头即可选择`);
     } catch (err) {
       setModelHint(err instanceof Error ? err.message : '拉取模型列表失败');
     } finally {
@@ -121,15 +292,18 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
                 <button
                   key={p.label}
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     setDraft((d) => ({
                       ...d,
                       baseUrl: p.baseUrl,
                       model: p.model,
                       visionModel: p.visionModel,
                       useProxy: p.useProxy,
-                    }))
-                  }
+                    }));
+                    const cached = getCachedModels(p.baseUrl);
+                    setModels(cached);
+                    setModelHint(null);
+                  }}
                   className="btn-tactile rounded-md border px-2.5 py-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
                 >
@@ -185,34 +359,48 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="font-medium text-[var(--text-secondary)]">对话模型（文本提问）</span>
-              <input
-                type="text"
-                value={draft.model}
-                onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-                list="available-ai-models"
-                className="mono-num w-full rounded-md border bg-[var(--bg-inset)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-medium text-[var(--text-secondary)]">视觉模型（PDF 框选谱面截图）</span>
-              <input
-                type="text"
-                value={draft.visionModel}
-                onChange={(e) => setDraft({ ...draft, visionModel: e.target.value })}
-                list="available-ai-models"
-                className="mono-num w-full rounded-md border bg-[var(--bg-inset)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              />
-            </label>
+            <ModelComboInput
+              label="对话模型（文本提问）"
+              value={draft.model}
+              models={models}
+              onChange={(model) => setDraft({ ...draft, model })}
+            />
+            <ModelComboInput
+              label="视觉模型（PDF 框选谱面截图）"
+              value={draft.visionModel}
+              models={models}
+              onChange={(visionModel) => setDraft({ ...draft, visionModel })}
+            />
           </div>
-          <datalist id="available-ai-models">
-            {models.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--text-secondary)]">思考强度 (reasoning_effort)</span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {REASONING_OPTIONS.find((o) => o.value === draft.reasoningEffort)?.hint}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {REASONING_OPTIONS.map((opt) => {
+                const active = draft.reasoningEffort === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, reasoningEffort: opt.value })}
+                    className="btn-tactile rounded-md border py-1.5 text-center font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-panel)',
+                      borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
+                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button

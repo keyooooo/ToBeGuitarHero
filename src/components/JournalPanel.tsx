@@ -195,7 +195,7 @@ export function JournalPanel({
           rows={7}
           value={entry.markdown}
           onChange={(e) => onUpdateEntry((curr) => ({ ...curr, markdown: e.target.value }))}
-          placeholder={`记录 ${selectedDate} 的练琴手感与卡点（支持 Markdown）...\n例如：\n- 爬格子 76 BPM 小指开始稳了，但 4 弦换 5 弦还是有点碰弦\n- 今天向 AI 问明白了 A 小调五声音阶和 C 大调的关系`}
+          placeholder={`记两句 ${selectedDate} 的练琴感受吧，哪怕只有几分钟，坚持本身就很棒...`}
           className="min-h-40 w-full flex-1 resize-y rounded-lg border bg-[var(--bg-inset)] p-3 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           style={{ borderColor: 'var(--border-subtle)' }}
         />

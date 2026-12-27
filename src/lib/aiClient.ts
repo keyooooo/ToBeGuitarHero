@@ -99,7 +99,11 @@ export function buildCopyablePrompt(
   return parts.join('\n\n');
 }
 
-function processSseLine(rawLine: string, onChunk: (delta: string) => void): string {
+function processSseLine(
+  rawLine: string,
+  onChunk: (delta: string) => void,
+  onReasoningChunk?: (delta: string) => void,
+): string {
   const line = rawLine.trim();
   if (!line.startsWith('data:')) return '';
   const payload = line.slice(5).trim();
@@ -107,7 +111,7 @@ function processSseLine(rawLine: string, onChunk: (delta: string) => void): stri
 
   let parsed: {
     error?: string | { message?: string };
-    choices?: Array<{ delta?: { content?: string } }>;
+    choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
   };
   try {
     parsed = JSON.parse(payload);
@@ -118,6 +122,11 @@ function processSseLine(rawLine: string, onChunk: (delta: string) => void): stri
   if (parsed.error) {
     const msg = typeof parsed.error === 'string' ? parsed.error : parsed.error.message || '模型返回错误';
     throw new Error(msg);
+  }
+
+  const reasoningDelta = parsed.choices?.[0]?.delta?.reasoning_content;
+  if (reasoningDelta && onReasoningChunk) {
+    onReasoningChunk(reasoningDelta);
   }
 
   const delta = parsed.choices?.[0]?.delta?.content;
@@ -135,8 +144,9 @@ export async function streamAiReply(params: {
   attachments: AiAttachment[];
   signal?: AbortSignal;
   onChunk: (delta: string) => void;
+  onReasoningChunk?: (delta: string) => void;
 }): Promise<string> {
-  const { settings, history, userText, attachments, signal, onChunk } = params;
+  const { settings, history, userText, attachments, signal, onChunk, onReasoningChunk } = params;
 
   const hasImage = attachments.some((a) => a.type === 'image');
   const chosenModel = hasImage
@@ -188,16 +198,22 @@ export async function streamAiReply(params: {
     apiMessages.push({ role: 'user', content: combinedUserText });
   }
 
+  // Omit `temperature` so reasoning models (e.g. kimi-k3.1-pro, kimi-k2.5, o3, deepseek-reasoner)
+  // that reject non-default temperatures always use their provider's valid default.
+  const requestBody: Record<string, unknown> = {
+    model: chosenModel,
+    messages: apiMessages,
+    stream: true,
+  };
+  if (settings.reasoningEffort && settings.reasoningEffort !== 'default') {
+    requestBody.reasoning_effort = settings.reasoningEffort;
+  }
+
   const res = await fetch(getEndpoint(settings, '/chat/completions'), {
     method: 'POST',
     headers: buildHeaders(settings),
     signal,
-    body: JSON.stringify({
-      model: chosenModel,
-      messages: apiMessages,
-      stream: true,
-      temperature: 0.5,
-    }),
+    body: JSON.stringify(requestBody),
   });
 
   if (!res.ok) {
@@ -223,14 +239,14 @@ export async function streamAiReply(params: {
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      fullText += processSseLine(rawLine, onChunk);
+      fullText += processSseLine(rawLine, onChunk, onReasoningChunk);
     }
   }
 
   // Flush remaining decoded bytes & trailing line without newline
   buffer += decoder.decode();
   if (buffer.trim()) {
-    fullText += processSseLine(buffer, onChunk);
+    fullText += processSseLine(buffer, onChunk, onReasoningChunk);
   }
 
   return fullText;

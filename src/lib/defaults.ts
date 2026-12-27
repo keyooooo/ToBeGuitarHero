@@ -59,6 +59,8 @@ export const DEFAULT_METRONOME: MetronomeConfig = {
   pattern: 'rock',
   volume: 0.75,
   accentFirstBeat: true,
+  visualLatencyMs: 0,
+  outputDeviceId: '',
   speedTrainer: {
     enabled: false,
     stepBpm: 2,
@@ -77,6 +79,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   apiKey: '',
   model: DEFAULT_KIMI_MODEL,
   visionModel: DEFAULT_KIMI_VISION_MODEL,
+  reasoningEffort: 'default',
   useProxy: true,
   playerProfile:
     '一年半没弹电吉他，正在重新捡起基本功、节奏和实用乐理。请用通俗直白的中文讲解，尽量结合吉他指板品格和实际弹奏动作，少堆砌枯燥术语。',

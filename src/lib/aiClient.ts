@@ -1,6 +1,8 @@
 import type { AiAttachment, AiMessage, AiSettings } from '../types';
+import { DEFAULT_KIMI_BASE_URL, DEFAULT_KIMI_MODEL } from './defaults';
 
 export interface AiProxyStatus {
+  proxyAvailable: boolean;
   hasEnvKey: boolean;
   defaultBaseUrl: string;
   defaultModel: string;
@@ -9,13 +11,26 @@ export interface AiProxyStatus {
 export async function fetchAiProxyStatus(): Promise<AiProxyStatus> {
   try {
     const res = await fetch('/api/ai/status');
-    if (!res.ok) throw new Error('status unavailable');
-    return (await res.json()) as AiProxyStatus;
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      throw new Error('proxy unavailable');
+    }
+    const json = (await res.json()) as Partial<AiProxyStatus>;
+    if (typeof json.hasEnvKey !== 'boolean') {
+      throw new Error('invalid proxy status payload');
+    }
+    return {
+      proxyAvailable: json.proxyAvailable ?? true,
+      hasEnvKey: json.hasEnvKey,
+      defaultBaseUrl: json.defaultBaseUrl || DEFAULT_KIMI_BASE_URL,
+      defaultModel: json.defaultModel || DEFAULT_KIMI_MODEL,
+    };
   } catch {
     return {
+      proxyAvailable: false,
       hasEnvKey: false,
-      defaultBaseUrl: 'https://api.moonshot.cn/v1',
-      defaultModel: 'kimi-k2-turbo-preview',
+      defaultBaseUrl: DEFAULT_KIMI_BASE_URL,
+      defaultModel: DEFAULT_KIMI_MODEL,
     };
   }
 }
@@ -63,9 +78,7 @@ export function buildCopyablePrompt(
   attachments: AiAttachment[],
   playerProfile: string,
 ): string {
-  const parts: string[] = [
-    `【我的学琴背景】\n${playerProfile}`,
-  ];
+  const parts: string[] = [`【我的学琴背景】\n${playerProfile}`];
 
   const textAttachments = attachments.filter((a) => a.type === 'text');
   if (textAttachments.length > 0) {
@@ -84,6 +97,35 @@ export function buildCopyablePrompt(
 
   parts.push(`【我的问题】\n${question}`);
   return parts.join('\n\n');
+}
+
+function processSseLine(rawLine: string, onChunk: (delta: string) => void): string {
+  const line = rawLine.trim();
+  if (!line.startsWith('data:')) return '';
+  const payload = line.slice(5).trim();
+  if (!payload || payload === '[DONE]') return '';
+
+  let parsed: {
+    error?: string | { message?: string };
+    choices?: Array<{ delta?: { content?: string } }>;
+  };
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return '';
+  }
+
+  if (parsed.error) {
+    const msg = typeof parsed.error === 'string' ? parsed.error : parsed.error.message || '模型返回错误';
+    throw new Error(msg);
+  }
+
+  const delta = parsed.choices?.[0]?.delta?.content;
+  if (delta) {
+    onChunk(delta);
+    return delta;
+  }
+  return '';
 }
 
 export async function streamAiReply(params: {
@@ -114,7 +156,6 @@ export async function streamAiReply(params: {
     { role: 'system', content: systemPrompt },
   ];
 
-  // Include last 8 turns of history as text to keep token cost lean
   const recent = history.slice(-8);
   for (const msg of recent) {
     const extraText = (msg.attachments ?? [])
@@ -133,9 +174,7 @@ export async function streamAiReply(params: {
   const combinedUserText = textContext ? `${textContext}\n\n我的问题：${userText}` : userText;
 
   if (hasImage) {
-    const contentParts: Array<Record<string, unknown>> = [
-      { type: 'text', text: combinedUserText },
-    ];
+    const contentParts: Array<Record<string, unknown>> = [{ type: 'text', text: combinedUserText }];
     for (const att of attachments) {
       if (att.type === 'image') {
         contentParts.push({
@@ -184,24 +223,14 @@ export async function streamAiReply(params: {
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith('data:')) continue;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === '[DONE]') continue;
-
-      try {
-        const parsed = JSON.parse(payload) as {
-          choices?: Array<{ delta?: { content?: string } }>;
-        };
-        const delta = parsed.choices?.[0]?.delta?.content;
-        if (delta) {
-          fullText += delta;
-          onChunk(delta);
-        }
-      } catch {
-        // Ignore partial non-JSON lines
-      }
+      fullText += processSseLine(rawLine, onChunk);
     }
+  }
+
+  // Flush remaining decoded bytes & trailing line without newline
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    fullText += processSseLine(buffer, onChunk);
   }
 
   return fullText;

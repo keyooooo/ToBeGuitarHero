@@ -32,6 +32,15 @@ const STARTER_PROMPTS = [
   '右手交替拨弦和闷音（Palm Mute）总碰到邻弦怎么改？',
 ];
 
+function isLoopbackUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 export function AiTutorDrawer({
   open,
   onClose,
@@ -53,11 +62,12 @@ export function AiTutorDrawer({
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
 
+  const proxyMissing = settings.useProxy && !proxyStatus.proxyAvailable;
   const hasApiReady =
-    Boolean(settings.apiKey.trim()) ||
-    (settings.useProxy && proxyStatus.hasEnvKey) ||
-    settings.baseUrl.includes('localhost') ||
-    settings.baseUrl.includes('127.0.0.1');
+    !proxyMissing &&
+    (Boolean(settings.apiKey.trim()) ||
+      (settings.useProxy && proxyStatus.hasEnvKey) ||
+      isLoopbackUrl(settings.baseUrl));
 
   useEffect(() => {
     if (!pendingPrompt) return;
@@ -70,10 +80,27 @@ export function AiTutorDrawer({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streaming]);
 
+  // Abort active stream if component unmounts
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
   const handleStop = () => {
     abortRef.current?.abort();
     abortRef.current = null;
     setStreaming(false);
+    setMessages((prev) => prev.filter((m) => m.role !== 'assistant' || m.content.trim().length > 0));
+  };
+
+  const handleClearChat = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+    setErrorMsg(null);
+    setMessages([]);
   };
 
   const handleSend = async (customText?: string) => {
@@ -108,7 +135,7 @@ export function AiTutorDrawer({
     abortRef.current = controller;
 
     try {
-      await streamAiReply({
+      const fullText = await streamAiReply({
         settings,
         history: historySnapshot,
         userText: userMsg.content,
@@ -120,14 +147,20 @@ export function AiTutorDrawer({
           );
         },
       });
+      if (!fullText.trim()) {
+        setMessages((prev) => prev.filter((m) => m.id !== assistantId));
+        setErrorMsg('模型返回了空内容，请重试或检查模型名称。');
+      }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         const msg = err instanceof Error ? err.message : '请求 AI 失败';
         setErrorMsg(msg);
-        setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.content.trim().length > 0));
       }
+      setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.content.trim().length > 0));
     } finally {
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setStreaming(false);
     }
   };
@@ -138,9 +171,13 @@ export function AiTutorDrawer({
       attachments,
       settings.playerProfile,
     );
-    await navigator.clipboard.writeText(text);
-    setCopiedId('composer');
-    window.setTimeout(() => setCopiedId(null), 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId('composer');
+      window.setTimeout(() => setCopiedId(null), 1600);
+    } catch {
+      setErrorMsg('浏览器禁止自动写入剪贴板，请手动复制输入框内容。');
+    }
   };
 
   const handleSaveReply = (msg: AiMessage) => {
@@ -162,7 +199,6 @@ export function AiTutorDrawer({
         pointerEvents: open ? 'auto' : 'none',
       }}
     >
-      {/* Drawer Header */}
       <div
         className="flex items-center justify-between gap-2 border-b px-4 py-3"
         style={{ borderColor: 'var(--border-subtle)' }}
@@ -178,7 +214,7 @@ export function AiTutorDrawer({
               border: `1px solid ${hasApiReady ? 'var(--ok-border)' : 'var(--border-subtle)'}`,
             }}
           >
-            {hasApiReady ? settings.model : '未配置 Key'}
+            {proxyMissing ? '代理不可用' : hasApiReady ? settings.model : '未配置 Key'}
           </span>
         </div>
 
@@ -186,7 +222,7 @@ export function AiTutorDrawer({
           {messages.length > 0 && (
             <button
               type="button"
-              onClick={() => setMessages([])}
+              onClick={handleClearChat}
               title="清空对话"
               aria-label="清空对话"
               className="btn-tactile rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -214,8 +250,16 @@ export function AiTutorDrawer({
         </div>
       </div>
 
-      {/* Messages Feed */}
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        {proxyMissing && (
+          <div
+            className="rounded-lg border px-3 py-2 text-xs text-[var(--text-secondary)]"
+            style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }}
+          >
+            当前为纯静态页面，本地代理不可用。请使用 <code>npm run dev</code> 启动，或先用下方「复制提问（免 Key）」。
+          </div>
+        )}
+
         {messages.length === 0 ? (
           <div className="space-y-4">
             <div
@@ -273,8 +317,12 @@ export function AiTutorDrawer({
                     <div className="mb-2 space-y-1.5">
                       {msg.attachments.map((att) =>
                         att.type === 'image' ? (
-                          <div key={att.id} className="overflow-hidden rounded-md border" style={{ borderColor: 'var(--border-subtle)' }}>
-                            <img src={att.content} alt={att.label} className="max-h-44 w-full object-contain bg-white" />
+                          <div
+                            key={att.id}
+                            className="overflow-hidden rounded-md border"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <img src={att.content} alt={att.label} className="max-h-44 w-full bg-white object-contain" />
                             <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">{att.label}</div>
                           </div>
                         ) : (
@@ -345,7 +393,6 @@ export function AiTutorDrawer({
         <div ref={scrollEndRef} />
       </div>
 
-      {/* Composer */}
       <div className="border-t p-3" style={{ borderColor: 'var(--border-subtle)' }}>
         {attachments.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-2">
@@ -375,7 +422,7 @@ export function AiTutorDrawer({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void handleSend();
             }

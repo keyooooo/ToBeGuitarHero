@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, CalendarCheck2, Grid3x3, PanelLeftClose, PanelLeftOpen, Radio } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookOpen,
+  CalendarCheck2,
+  Grid3x3,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Radio,
+  X,
+} from 'lucide-react';
 import { AiTutorDrawer } from './components/AiTutorDrawer';
 import { FretboardView } from './components/FretboardView';
 import { PdfLibraryView } from './components/PdfLibraryView';
@@ -10,6 +19,13 @@ import { TunerView } from './components/TunerView';
 import { fetchAiProxyStatus, type AiProxyStatus } from './lib/aiClient';
 import { audioEngine, type BeatTickEvent } from './lib/audioEngine';
 import {
+  clampBpm,
+  createEmptyJournal,
+  DEFAULT_KIMI_BASE_URL,
+  DEFAULT_KIMI_MODEL,
+} from './lib/defaults';
+import {
+  exportFullBackupJson,
   formatDateKey,
   loadAiSettings,
   loadDrills,
@@ -21,6 +37,8 @@ import {
   saveJournals,
   saveMetronome,
   saveTheme,
+  subscribeStorageErrors,
+  type ParsedBackupPayload,
 } from './lib/storage';
 import type {
   AiAttachment,
@@ -43,6 +61,7 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [activeNav, setActiveNav] = useState<NavSection>('practice');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   // Metronome state
   const [metronome, setMetronome] = useState<MetronomeConfig>(() => loadMetronome());
@@ -58,13 +77,15 @@ export default function App() {
     remainingSeconds: number;
     running: boolean;
   } | null>(null);
+  const [timerChimeCount, setTimerChimeCount] = useState(0);
 
   // AI Tutor & Settings
   const [aiSettings, setAiSettings] = useState<AiSettings>(() => loadAiSettings());
   const [proxyStatus, setProxyStatus] = useState<AiProxyStatus>({
+    proxyAvailable: true,
     hasEnvKey: false,
-    defaultBaseUrl: 'https://api.moonshot.cn/v1',
-    defaultModel: 'kimi-k2-turbo-preview',
+    defaultBaseUrl: DEFAULT_KIMI_BASE_URL,
+    defaultModel: DEFAULT_KIMI_MODEL,
   });
   const [aiOpen, setAiOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -73,13 +94,13 @@ export default function App() {
     attachments: AiAttachment[];
   } | null>(null);
 
-  // Apply theme to document
+  useEffect(() => subscribeStorageErrors((msg) => setStorageWarning(msg)), []);
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     saveTheme(theme);
   }, [theme]);
 
-  // Persist domain state
   useEffect(() => {
     saveMetronome(metronome);
     audioEngine.updateConfig(metronome);
@@ -97,14 +118,12 @@ export default function App() {
     saveAiSettings(aiSettings);
   }, [aiSettings]);
 
-  // Check local Vite proxy status once
   useEffect(() => {
     void fetchAiProxyStatus().then((status) => {
       setProxyStatus(status);
     });
   }, []);
 
-  // Wire audio engine callbacks
   useEffect(() => {
     audioEngine.setCallbacks(
       (evt) => setLastBeat(evt),
@@ -114,6 +133,13 @@ export default function App() {
       audioEngine.stopMetronome();
     };
   }, []);
+
+  // Play completion chime outside of state updater so StrictMode never double-fires
+  useEffect(() => {
+    if (timerChimeCount > 0) {
+      audioEngine.playGuitarTone(659.25, 0.7);
+    }
+  }, [timerChimeCount]);
 
   const toggleMetronome = useCallback(() => {
     if (audioEngine.getIsPlaying()) {
@@ -125,28 +151,41 @@ export default function App() {
     }
   }, [metronome]);
 
-  // Global keyboard shortcuts (Space = metronome play/stop, ArrowUp/Down = +/-2 BPM)
+  // Global keyboard shortcuts with focus, modal, and scrolling-surface isolation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (settingsOpen) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         return;
       }
-      if (e.code === 'Space') {
+
+      const isInteractiveElement =
+        tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || target?.getAttribute('role') === 'button';
+
+      if (e.code === 'Space' && !isInteractiveElement) {
         e.preventDefault();
         toggleMetronome();
-      } else if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        return;
+      }
+
+      const allowPlainArrows = activeNav !== 'books' && !aiOpen;
+      const arrowMatches =
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        (e.altKey || allowPlainArrows);
+
+      if (arrowMatches) {
         e.preventDefault();
-        setMetronome((prev) => ({ ...prev, bpm: Math.min(240, prev.bpm + 2) }));
-      } else if (e.key === 'ArrowDown' && !e.altKey && !e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        setMetronome((prev) => ({ ...prev, bpm: Math.max(40, prev.bpm - 2) }));
+        const delta = e.key === 'ArrowUp' ? 2 : -2;
+        setMetronome((prev) => ({ ...prev, bpm: clampBpm(prev.bpm + delta) }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleMetronome]);
+  }, [toggleMetronome, settingsOpen, activeNav, aiOpen]);
 
   // Practice countdown tick
   useEffect(() => {
@@ -155,7 +194,7 @@ export default function App() {
       setActiveTimer((prev) => {
         if (!prev || !prev.running) return prev;
         if (prev.remainingSeconds <= 1) {
-          audioEngine.playGuitarTone(659.25, 0.7);
+          setTimerChimeCount((c) => c + 1);
           return { ...prev, remainingSeconds: 0, running: false };
         }
         return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
@@ -179,17 +218,28 @@ export default function App() {
     }
   };
 
+  const handleToggleTimerPause = () => {
+    setActiveTimer((prev) => {
+      if (!prev) return null;
+      if (prev.remainingSeconds === 0) return null;
+      return { ...prev, running: !prev.running };
+    });
+  };
+
+  const handleDeleteDrillSideEffect = (drillId: string) => {
+    setActiveTimer((prev) => (prev?.drillId === drillId ? null : prev));
+  };
+
+  const handleRestoreBackup = (payload: ParsedBackupPayload) => {
+    if (payload.drills) setDrills(payload.drills);
+    if (payload.journals) setJournals(payload.journals);
+    if (payload.metronome) setMetronome(payload.metronome);
+  };
+
   const handleAppendToTodayJournal = useCallback((snippet: string) => {
     const todayKey = formatDateKey();
     setJournals((prev) => {
-      const existing: DailyJournalEntry = prev[todayKey] ?? {
-        date: todayKey,
-        totalMinutes: 0,
-        completions: [],
-        markdown: '',
-        tabLinks: [],
-        updatedAt: new Date().toISOString(),
-      };
+      const existing = prev[todayKey] ?? createEmptyJournal(todayKey);
       const merged = existing.markdown.trim()
         ? `${existing.markdown.trim()}\n\n${snippet}`
         : snippet;
@@ -209,20 +259,22 @@ export default function App() {
     setAiOpen(true);
   }, []);
 
-  const handleAskWeeklySummary = useCallback((summaryMarkdown: string) => {
-    handleAskAi('请根据我最近 7 天的练琴打卡和笔记，帮我点评目前进展，并微调明天的 20 分钟练琴重点：', [
-      {
-        id: `weekly-${Date.now()}`,
-        type: 'text',
-        label: '近 7 天练琴记录汇总',
-        content: summaryMarkdown,
-      },
-    ]);
-  }, [handleAskAi]);
+  const handleAskWeeklySummary = useCallback(
+    (summaryMarkdown: string) => {
+      handleAskAi('请根据我最近 7 天的练琴打卡和笔记，帮我点评目前进展，并微调明天的 20 分钟练琴重点：', [
+        {
+          id: `weekly-${Date.now()}`,
+          type: 'text',
+          label: '近 7 天练琴记录汇总',
+          content: summaryMarkdown,
+        },
+      ]);
+    },
+    [handleAskAi],
+  );
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Persistent Top Studio Transport Bar */}
       <TransportBar
         config={metronome}
         onChangeConfig={setMetronome}
@@ -235,13 +287,35 @@ export default function App() {
         onToggleAi={() => setAiOpen((v) => !v)}
         onOpenSettings={() => setSettingsOpen(true)}
         activeTimer={activeTimer}
-        onToggleTimerPause={() =>
-          setActiveTimer((prev) => (prev ? { ...prev, running: !prev.running } : null))
-        }
+        onToggleTimerPause={handleToggleTimerPause}
+        onDismissTimer={() => setActiveTimer(null)}
       />
 
+      {storageWarning && (
+        <div
+          className="flex items-center justify-between gap-2 border-b px-4 py-2 text-xs"
+          style={{
+            backgroundColor: 'var(--danger-soft)',
+            borderColor: 'var(--danger-border)',
+            color: 'var(--danger)',
+          }}
+        >
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{storageWarning}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setStorageWarning(null)}
+            aria-label="关闭存储警告"
+            className="cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <div className="relative flex min-h-0 flex-1">
-        {/* Left Navigation Sidebar */}
         <nav
           aria-label="主功能导航"
           className="flex shrink-0 flex-col justify-between border-r py-3"
@@ -290,7 +364,7 @@ export default function App() {
                   <kbd className="mono-num text-[var(--text-secondary)]">Space</kbd> 启停节拍
                 </div>
                 <div>
-                  <kbd className="mono-num text-[var(--text-secondary)]">↑ / ↓</kbd> 调 BPM
+                  <kbd className="mono-num text-[var(--text-secondary)]">Alt+↑/↓</kbd> 调 BPM
                 </div>
               </div>
             )}
@@ -309,7 +383,6 @@ export default function App() {
           </div>
         </nav>
 
-        {/* Main Workspace Surface */}
         <main className="min-w-0 flex-1 overflow-y-auto">
           {activeNav === 'practice' && (
             <PracticeDashboard
@@ -320,12 +393,16 @@ export default function App() {
               currentMetronomeBpm={metronome.bpm}
               activeDrillId={activeTimer?.drillId ?? null}
               onStartDrill={handleStartDrill}
+              onDeleteDrillSideEffect={handleDeleteDrillSideEffect}
+              onExportBackupJson={() => exportFullBackupJson({ drills, journals, metronome })}
+              onRestoreBackup={handleRestoreBackup}
               onAskTutorWithWeeklySummary={handleAskWeeklySummary}
             />
           )}
 
           {activeNav === 'books' && (
             <PdfLibraryView
+              modalOpen={settingsOpen}
               onAskAi={handleAskAi}
               onAppendToJournal={handleAppendToTodayJournal}
             />
@@ -336,7 +413,6 @@ export default function App() {
           {activeNav === 'tuner' && <TunerView />}
         </main>
 
-        {/* Right Slide-out AI Guitar Tutor Drawer */}
         <AiTutorDrawer
           open={aiOpen}
           onClose={() => setAiOpen(false)}
@@ -349,14 +425,15 @@ export default function App() {
         />
       </div>
 
-      {/* Settings Dialog */}
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        settings={aiSettings}
-        proxyStatus={proxyStatus}
-        onSave={setAiSettings}
-      />
+      {settingsOpen && (
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          settings={aiSettings}
+          proxyStatus={proxyStatus}
+          onSave={setAiSettings}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Eye, EyeOff, RefreshCw, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
 import { fetchAvailableModels, type AiProxyStatus } from '../lib/aiClient';
+import { AI_PROVIDER_PRESETS } from '../lib/defaults';
 import type { AiSettings } from '../types';
 
 interface SettingsModalProps {
@@ -11,43 +12,32 @@ interface SettingsModalProps {
   onSave: (next: AiSettings) => void;
 }
 
-const PROVIDER_PRESETS = [
-  {
-    label: 'Kimi (国内 Moonshot)',
-    baseUrl: 'https://api.moonshot.cn/v1',
-    model: 'kimi-k2-turbo-preview',
-    visionModel: 'moonshot-v1-8k-vision-preview',
-    useProxy: true,
-  },
-  {
-    label: 'Kimi (国际 .ai)',
-    baseUrl: 'https://api.moonshot.ai/v1',
-    model: 'kimi-k2-turbo-preview',
-    visionModel: 'moonshot-v1-8k-vision-preview',
-    useProxy: true,
-  },
-  {
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
-    visionModel: 'deepseek-chat',
-    useProxy: true,
-  },
-  {
-    label: '本地 Ollama',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    model: 'qwen2.5:7b',
-    visionModel: 'llama3.2-vision',
-    useProxy: true,
-  },
-];
-
 export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: SettingsModalProps) {
   const [draft, setDraft] = useState<AiSettings>(settings);
   const [showKey, setShowKey] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [modelHint, setModelHint] = useState<string | null>(null);
+
+  // Sync fresh saved settings and reset sensitive UI state whenever opened
+  useEffect(() => {
+    if (!open) return;
+    setDraft(settings);
+    setShowKey(false);
+    setModelHint(null);
+  }, [open, settings]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -77,6 +67,9 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
       role="dialog"
       aria-modal="true"
       aria-label="Kimi API 与私教设置"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className="w-full max-w-xl rounded-xl border p-5"
@@ -86,7 +79,10 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
           boxShadow: 'var(--shadow-popover)',
         }}
       >
-        <div className="mb-4 flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="mb-4 flex items-center justify-between border-b pb-3"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
           <h2 className="text-base font-semibold text-[var(--text-primary)]">AI 私教与 Kimi API 设置</h2>
           <button
             type="button"
@@ -98,12 +94,30 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
           </button>
         </div>
 
+        {!proxyStatus.proxyAvailable && draft.useProxy && (
+          <div
+            className="mb-4 flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--accent-border)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <div className="space-y-1">
+              <p className="font-medium">当前环境未检测到本地 Vite 代理（/api/ai）</p>
+              <p className="text-[var(--text-secondary)]">
+                若你在纯静态托管站点打开，建议在本地运行 <code>npm run dev</code> 以使用 Kimi 本地代理，或关闭下方代理改用支持浏览器 CORS 的网关地址。
+              </p>
+            </div>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-          {/* Presets */}
           <div>
             <div className="mb-1.5 font-medium text-[var(--text-secondary)]">快速预设</div>
             <div className="flex flex-wrap gap-1.5">
-              {PROVIDER_PRESETS.map((p) => (
+              {AI_PROVIDER_PRESETS.map((p) => (
                 <button
                   key={p.label}
                   type="button"
@@ -138,10 +152,12 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
           </label>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-[var(--text-secondary)]">API Key</span>
               {proxyStatus.hasEnvKey && (
-                <span className="text-[11px] text-[var(--ok)]">已检测到 .env.local 中的 KIMI_API_KEY（可留空直接用）</span>
+                <span className="text-[11px] text-[var(--ok)]">
+                  已检测到 .env.local 密钥（仅匹配默认 Kimi 域名时自动生效）
+                </span>
               )}
             </div>
             <div className="relative">
@@ -149,7 +165,11 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
                 type={showKey ? 'text' : 'password'}
                 value={draft.apiKey}
                 onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-                placeholder={proxyStatus.hasEnvKey ? '留空将使用 .env.local 密钥' : '填入你的 sk-... 密钥（仅存在本机浏览器）'}
+                placeholder={
+                  proxyStatus.hasEnvKey
+                    ? '留空将使用 .env.local 默认 Kimi 密钥'
+                    : '填入你的 sk-... 密钥（仅存在本机浏览器）'
+                }
                 className="mono-num w-full rounded-md border bg-[var(--bg-inset)] py-2 pl-3 pr-9 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 style={{ borderColor: 'var(--border-subtle)' }}
               />
@@ -172,7 +192,7 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
                 value={draft.model}
                 onChange={(e) => setDraft({ ...draft, model: e.target.value })}
                 list="available-ai-models"
-                className="mono-num w-full rounded-md border bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                className="mono-num w-full rounded-md border bg-[var(--bg-inset)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
                 style={{ borderColor: 'var(--border-subtle)' }}
               />
             </label>
@@ -183,7 +203,7 @@ export function SettingsModal({ open, onClose, settings, proxyStatus, onSave }: 
                 value={draft.visionModel}
                 onChange={(e) => setDraft({ ...draft, visionModel: e.target.value })}
                 list="available-ai-models"
-                className="mono-num w-full rounded-md border bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                className="mono-num w-full rounded-md border bg-[var(--bg-inset)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
                 style={{ borderColor: 'var(--border-subtle)' }}
               />
             </label>

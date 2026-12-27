@@ -1,54 +1,45 @@
-import type { MetronomeConfig, TimeSignature } from '../types';
+import type { MetronomeConfig } from '../types';
+import { DEFAULT_METRONOME, getBeatsPerBar } from './defaults';
 import { frequencyToPitch, type DetectedPitch } from './musicTheory';
+import { GuitarPitchDetector } from './pitchDetector';
 
 export interface BeatTickEvent {
-  beatIndex: number; // 0-based beat in bar
+  beatIndex: number;
   beatsPerBar: number;
-  subIndex: number; // 0-based subdivision in beat
-  barNumber: number; // 1-based bar counter
+  subIndex: number;
+  barNumber: number;
   isMutedGap: boolean;
   bpm: number;
 }
 
-function getBeatsPerBar(ts: TimeSignature): number {
-  if (ts === '3/4') return 3;
-  if (ts === '6/8') return 6;
-  return 4;
-}
+const RESYNC_LAG_SECONDS = 0.15;
+const MIC_ANALYSIS_INTERVAL_MS = 60; // ~16 Hz keeps main thread light
 
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private metronomeBus: GainNode | null = null;
 
   // Metronome scheduler state
   private isPlaying = false;
+  private sessionId = 0;
   private timerId: number | null = null;
+  private pendingBeatTimers = new Set<number>();
   private nextNoteTime = 0;
   private currentBeat = 0;
   private currentSub = 0;
   private currentBar = 1;
-  private config: MetronomeConfig;
+  private config: MetronomeConfig = { ...DEFAULT_METRONOME };
   private onBeat?: (evt: BeatTickEvent) => void;
   private onAutoBpmChange?: (newBpm: number) => void;
 
   // Mic tuner state
+  private micSessionId = 0;
   private micStream: MediaStream | null = null;
   private analyser: AnalyserNode | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private micRafId: number | null = null;
-
-  constructor() {
-    this.config = {
-      bpm: 80,
-      timeSignature: '4/4',
-      subdivision: 1,
-      pattern: 'click',
-      volume: 0.75,
-      accentFirstBeat: true,
-      speedTrainer: { enabled: false, stepBpm: 2, everyBars: 4, maxBpm: 120 },
-      gapClick: { enabled: false, playBars: 3, muteBars: 1 },
-    };
-  }
+  private pitchDetector = new GuitarPitchDetector();
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -59,7 +50,7 @@ class StudioAudioEngine {
     }
     if (!this.noiseBuffer) {
       const sampleRate = this.ctx.sampleRate;
-      const buffer = this.ctx.createBuffer(1, sampleRate * 0.5, sampleRate);
+      const buffer = this.ctx.createBuffer(1, Math.floor(sampleRate * 0.5), sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < data.length; i++) {
         data[i] = Math.random() * 2 - 1;
@@ -67,6 +58,17 @@ class StudioAudioEngine {
       this.noiseBuffer = buffer;
     }
     return this.ctx;
+  }
+
+  private createFreshMetronomeBus(ctx: AudioContext): GainNode {
+    if (this.metronomeBus) {
+      this.metronomeBus.disconnect();
+    }
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(1, ctx.currentTime);
+    bus.connect(ctx.destination);
+    this.metronomeBus = bus;
+    return bus;
   }
 
   public updateConfig(next: MetronomeConfig) {
@@ -86,20 +88,33 @@ class StudioAudioEngine {
     const ctx = this.ensureContext();
     if (this.isPlaying) return;
 
+    this.sessionId += 1;
     this.isPlaying = true;
     this.currentBeat = 0;
     this.currentSub = 0;
     this.currentBar = 1;
     this.nextNoteTime = ctx.currentTime + 0.05;
+    this.createFreshMetronomeBus(ctx);
 
     this.timerId = window.setInterval(() => this.scheduler(), 25);
   }
 
   public stopMetronome() {
+    this.sessionId += 1;
     this.isPlaying = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
+    }
+    for (const tid of this.pendingBeatTimers) {
+      window.clearTimeout(tid);
+    }
+    this.pendingBeatTimers.clear();
+
+    if (this.metronomeBus && this.ctx) {
+      this.metronomeBus.gain.setValueAtTime(0, this.ctx.currentTime);
+      this.metronomeBus.disconnect();
+      this.metronomeBus = null;
     }
   }
 
@@ -107,19 +122,33 @@ class StudioAudioEngine {
     return this.isPlaying;
   }
 
+  public getEffectiveSubdivision(): number {
+    if (this.config.pattern === 'rock') return 2;
+    if (this.config.pattern === 'funk') return 4;
+    if (this.config.pattern === 'blues') return 3;
+    return this.config.subdivision;
+  }
+
   private isBarMuted(barNumber: number): boolean {
     const gap = this.config.gapClick;
     if (!gap.enabled) return false;
-    const cycle = Math.max(1, gap.playBars) + Math.max(1, gap.muteBars);
-    const pos = (barNumber - 1) % cycle;
-    return pos >= Math.max(1, gap.playBars);
+    const playBars = Math.max(1, Number.isFinite(gap.playBars) ? gap.playBars : 1);
+    const muteBars = Math.max(1, Number.isFinite(gap.muteBars) ? gap.muteBars : 1);
+    const pos = (barNumber - 1) % (playBars + muteBars);
+    return pos >= playBars;
   }
 
-  private scheduler() {
+  public scheduler() {
     if (!this.ctx || !this.isPlaying) return;
-    const scheduleAheadTime = 0.1;
+    const now = this.ctx.currentTime;
 
-    while (this.nextNoteTime < this.ctx.currentTime + scheduleAheadTime) {
+    // Resync after background tab throttling or OS sleep to avoid bursting queued beats
+    if (this.nextNoteTime < now - RESYNC_LAG_SECONDS) {
+      this.nextNoteTime = now + 0.05;
+    }
+
+    const scheduleAheadTime = 0.1;
+    while (this.nextNoteTime < now + scheduleAheadTime) {
       this.scheduleStep(this.nextNoteTime);
       this.advanceStep();
     }
@@ -127,7 +156,8 @@ class StudioAudioEngine {
 
   private scheduleStep(time: number) {
     const ctx = this.ctx;
-    if (!ctx) return;
+    const bus = this.metronomeBus;
+    if (!ctx || !bus) return;
 
     const beatsPerBar = getBeatsPerBar(this.config.timeSignature);
     const muted = this.isBarMuted(this.currentBar);
@@ -135,19 +165,21 @@ class StudioAudioEngine {
     const subIdx = this.currentSub;
     const barNum = this.currentBar;
     const activeBpm = this.config.bpm;
+    const activeSession = this.sessionId;
 
     if (!muted && this.config.volume > 0.001) {
       const vol = this.config.volume;
       if (this.config.pattern === 'click') {
-        this.triggerClick(ctx, time, beatIdx, subIdx, vol);
+        this.triggerClick(ctx, bus, time, beatIdx, subIdx, vol);
       } else {
-        this.triggerDrumGroove(ctx, time, beatIdx, subIdx, beatsPerBar, vol);
+        this.triggerDrumGroove(ctx, bus, time, beatIdx, subIdx, beatsPerBar, vol);
       }
     }
 
     const delayMs = Math.max(0, (time - ctx.currentTime) * 1000);
-    window.setTimeout(() => {
-      if (!this.isPlaying) return;
+    const tid = window.setTimeout(() => {
+      this.pendingBeatTimers.delete(tid);
+      if (!this.isPlaying || this.sessionId !== activeSession) return;
       this.onBeat?.({
         beatIndex: beatIdx,
         beatsPerBar,
@@ -157,13 +189,17 @@ class StudioAudioEngine {
         bpm: activeBpm,
       });
     }, delayMs);
+    this.pendingBeatTimers.add(tid);
   }
 
   private advanceStep() {
     const effectiveSub = this.getEffectiveSubdivision();
-    const secondsPerBeat = 60.0 / this.config.bpm;
+    const safeBpm = Math.max(40, Math.min(240, Number.isFinite(this.config.bpm) ? this.config.bpm : 80));
+    const secondsPerBeat = 60.0 / safeBpm;
     const stepDuration =
-      this.config.timeSignature === '6/8' ? (secondsPerBeat * 0.5) / effectiveSub : secondsPerBeat / effectiveSub;
+      this.config.timeSignature === '6/8'
+        ? (secondsPerBeat * 0.5) / effectiveSub
+        : secondsPerBeat / effectiveSub;
 
     this.nextNoteTime += stepDuration;
     this.currentSub += 1;
@@ -178,13 +214,12 @@ class StudioAudioEngine {
         this.currentBar += 1;
 
         const st = this.config.speedTrainer;
-        if (
-          st.enabled &&
-          st.everyBars > 0 &&
-          (this.currentBar - 1) % st.everyBars === 0 &&
-          this.config.bpm < st.maxBpm
-        ) {
-          const nextBpm = Math.min(st.maxBpm, this.config.bpm + st.stepBpm);
+        const everyBars = Math.max(1, Number.isFinite(st.everyBars) ? st.everyBars : 4);
+        const stepBpm = Math.max(1, Number.isFinite(st.stepBpm) ? st.stepBpm : 2);
+        const maxBpm = Math.min(240, Number.isFinite(st.maxBpm) ? st.maxBpm : 120);
+
+        if (st.enabled && (this.currentBar - 1) % everyBars === 0 && this.config.bpm < maxBpm) {
+          const nextBpm = Math.min(maxBpm, this.config.bpm + stepBpm);
           this.config = { ...this.config, bpm: nextBpm };
           this.onAutoBpmChange?.(nextBpm);
         }
@@ -192,14 +227,14 @@ class StudioAudioEngine {
     }
   }
 
-  private getEffectiveSubdivision(): number {
-    if (this.config.pattern === 'rock') return Math.max(2, this.config.subdivision);
-    if (this.config.pattern === 'funk') return 4;
-    if (this.config.pattern === 'blues') return 3;
-    return this.config.subdivision;
-  }
-
-  private triggerClick(ctx: AudioContext, time: number, beatIdx: number, subIdx: number, vol: number) {
+  private triggerClick(
+    ctx: AudioContext,
+    dest: AudioNode,
+    time: number,
+    beatIdx: number,
+    subIdx: number,
+    vol: number,
+  ) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     const isDownbeat = beatIdx === 0 && subIdx === 0 && this.config.accentFirstBeat;
@@ -216,13 +251,14 @@ class StudioAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.042);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     osc.start(time);
     osc.stop(time + 0.048);
   }
 
   private triggerDrumGroove(
     ctx: AudioContext,
+    dest: AudioNode,
     time: number,
     beatIdx: number,
     subIdx: number,
@@ -232,59 +268,50 @@ class StudioAudioEngine {
     const pat = this.config.pattern;
 
     if (pat === 'rock') {
-      // Hi-hat on 8th notes
-      if (subIdx === 0 || subIdx === 1) {
-        this.triggerHiHat(ctx, time, (beatIdx === 0 && subIdx === 0 ? 0.42 : 0.25) * vol);
-      }
-      // Kick on 1 & 3 (or 1 for 3/4)
+      this.triggerHiHat(ctx, dest, time, (beatIdx === 0 && subIdx === 0 ? 0.42 : 0.25) * vol);
       if (subIdx === 0 && (beatIdx === 0 || (beatsPerBar >= 4 && beatIdx === 2))) {
-        this.triggerKick(ctx, time, 0.9 * vol);
+        this.triggerKick(ctx, dest, time, 0.9 * vol);
       }
-      // Snare on 2 & 4 (or 3 for 3/4, 4 for 6/8)
       if (
         subIdx === 0 &&
         ((beatsPerBar === 4 && (beatIdx === 1 || beatIdx === 3)) ||
           (beatsPerBar === 3 && beatIdx === 2) ||
           (beatsPerBar === 6 && beatIdx === 3))
       ) {
-        this.triggerSnare(ctx, time, 0.72 * vol);
+        this.triggerSnare(ctx, dest, time, 0.72 * vol);
       }
       return;
     }
 
     if (pat === 'funk') {
-      // 16th hi-hats with groove accents
-      this.triggerHiHat(ctx, time, (subIdx === 0 ? 0.34 : subIdx === 2 ? 0.22 : 0.13) * vol);
-      // Syncopated kick
+      this.triggerHiHat(ctx, dest, time, (subIdx === 0 ? 0.34 : subIdx === 2 ? 0.22 : 0.13) * vol);
       const kickHit =
         (beatIdx === 0 && subIdx === 0) ||
         (beatIdx === 1 && subIdx === 3) ||
         (beatIdx === 2 && subIdx === 2);
       if (kickHit) {
-        this.triggerKick(ctx, time, 0.88 * vol);
+        this.triggerKick(ctx, dest, time, 0.88 * vol);
       }
-      // Crisp snare on 2 & 4
       if (subIdx === 0 && (beatIdx === 1 || beatIdx === 3)) {
-        this.triggerSnare(ctx, time, 0.75 * vol);
+        this.triggerSnare(ctx, dest, time, 0.75 * vol);
       }
       return;
     }
 
     if (pat === 'blues') {
-      // Shuffle triplet ride/hi-hat: hit on 0 and 2 of each triplet
       if (subIdx === 0 || subIdx === 2) {
-        this.triggerHiHat(ctx, time, (subIdx === 0 ? 0.34 : 0.2) * vol);
+        this.triggerHiHat(ctx, dest, time, (subIdx === 0 ? 0.34 : 0.2) * vol);
       }
       if (subIdx === 0 && (beatIdx === 0 || beatIdx === 2)) {
-        this.triggerKick(ctx, time, 0.85 * vol);
+        this.triggerKick(ctx, dest, time, 0.85 * vol);
       }
       if (subIdx === 0 && (beatIdx === 1 || beatIdx === 3)) {
-        this.triggerSnare(ctx, time, 0.68 * vol);
+        this.triggerSnare(ctx, dest, time, 0.68 * vol);
       }
     }
   }
 
-  private triggerKick(ctx: AudioContext, time: number, amp: number) {
+  private triggerKick(ctx: AudioContext, dest: AudioNode, time: number, amp: number) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -295,12 +322,12 @@ class StudioAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, time + 0.17);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     osc.start(time);
     osc.stop(time + 0.18);
   }
 
-  private triggerSnare(ctx: AudioContext, time: number, amp: number) {
+  private triggerSnare(ctx: AudioContext, dest: AudioNode, time: number, amp: number) {
     if (this.noiseBuffer) {
       const noise = ctx.createBufferSource();
       noise.buffer = this.noiseBuffer;
@@ -315,7 +342,7 @@ class StudioAudioEngine {
 
       noise.connect(filter);
       filter.connect(nGain);
-      nGain.connect(ctx.destination);
+      nGain.connect(dest);
       noise.start(time);
       noise.stop(time + 0.13);
     }
@@ -329,12 +356,12 @@ class StudioAudioEngine {
     bGain.gain.exponentialRampToValueAtTime(0.001, time + 0.075);
 
     body.connect(bGain);
-    bGain.connect(ctx.destination);
+    bGain.connect(dest);
     body.start(time);
     body.stop(time + 0.08);
   }
 
-  private triggerHiHat(ctx: AudioContext, time: number, amp: number) {
+  private triggerHiHat(ctx: AudioContext, dest: AudioNode, time: number, amp: number) {
     if (!this.noiseBuffer) return;
     const noise = ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
@@ -349,13 +376,14 @@ class StudioAudioEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     noise.start(time);
     noise.stop(time + 0.048);
   }
 
-  /** Warm electric-guitar-like plucked tone for fretboard & reference tuner */
+  /** Warm electric-guitar-like plucked tone for fretboard & reference tuner; respects 0% mute */
   public playGuitarTone(frequency: number, duration = 1.6) {
+    if (this.config.volume <= 0.001) return;
     const ctx = this.ensureContext();
     const now = ctx.currentTime;
 
@@ -378,9 +406,8 @@ class StudioAudioEngine {
     osc2Gain.gain.setValueAtTime(0.11, now);
 
     const master = ctx.createGain();
-    const level = Math.max(0.2, this.config.volume);
     master.gain.setValueAtTime(0.0001, now);
-    master.gain.linearRampToValueAtTime(0.5 * level, now + 0.008);
+    master.gain.linearRampToValueAtTime(0.5 * this.config.volume, now + 0.008);
     master.gain.exponentialRampToValueAtTime(0.0008, now + duration);
 
     osc1.connect(osc1Gain);
@@ -396,9 +423,15 @@ class StudioAudioEngine {
     osc2.stop(now + duration + 0.03);
   }
 
-  /** Start browser microphone pitch detection for chromatic tuner */
+  /** Start browser microphone pitch detection with cancellation token & ~16Hz throttling */
   public async startMicTuner(onPitch: (pitch: DetectedPitch | null, rms: number) => void): Promise<void> {
     this.stopMicTuner();
+    const currentMicSession = this.micSessionId;
+
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      throw new Error('当前浏览器环境不支持麦克风采集（需 localhost 或 HTTPS 环境）。');
+    }
+
     const ctx = this.ensureContext();
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -407,6 +440,13 @@ class StudioAudioEngine {
         autoGainControl: false,
       },
     });
+
+    // If stopMicTuner() was called while user was clicking Allow, release mic immediately
+    if (this.micSessionId !== currentMicSession) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
     this.micStream = stream;
     this.micSource = ctx.createMediaStreamSource(stream);
     this.analyser = ctx.createAnalyser();
@@ -415,15 +455,19 @@ class StudioAudioEngine {
 
     const buffer = new Float32Array(this.analyser.fftSize);
     const sampleRate = ctx.sampleRate;
+    let lastAnalyzeMs = 0;
 
-    const tick = () => {
-      if (!this.analyser) return;
-      this.analyser.getFloatTimeDomainData(buffer);
-      const { frequency, rms } = detectPitchAutocorrelation(buffer, sampleRate);
-      if (frequency && frequency >= 65 && frequency <= 1400) {
-        onPitch(frequencyToPitch(frequency), rms);
-      } else {
-        onPitch(null, rms);
+    const tick = (nowMs: number) => {
+      if (!this.analyser || this.micSessionId !== currentMicSession) return;
+      if (nowMs - lastAnalyzeMs >= MIC_ANALYSIS_INTERVAL_MS) {
+        lastAnalyzeMs = nowMs;
+        this.analyser.getFloatTimeDomainData(buffer);
+        const { frequency, rms } = this.pitchDetector.detect(buffer, sampleRate);
+        if (frequency && frequency >= 65 && frequency <= 1400) {
+          onPitch(frequencyToPitch(frequency), rms);
+        } else {
+          onPitch(null, rms);
+        }
       }
       this.micRafId = window.requestAnimationFrame(tick);
     };
@@ -432,6 +476,7 @@ class StudioAudioEngine {
   }
 
   public stopMicTuner() {
+    this.micSessionId += 1;
     if (this.micRafId !== null) {
       window.cancelAnimationFrame(this.micRafId);
       this.micRafId = null;
@@ -446,84 +491,6 @@ class StudioAudioEngine {
       this.micStream = null;
     }
   }
-}
-
-function detectPitchAutocorrelation(
-  buf: Float32Array,
-  sampleRate: number,
-): { frequency: number | null; rms: number } {
-  let rms = 0;
-  for (let i = 0; i < buf.length; i++) {
-    rms += buf[i] * buf[i];
-  }
-  rms = Math.sqrt(rms / buf.length);
-  if (rms < 0.012) {
-    return { frequency: null, rms };
-  }
-
-  // Trim quiet leading/trailing edges for cleaner correlation
-  let r1 = 0;
-  let r2 = buf.length - 1;
-  const threshold = 0.2;
-  for (let i = 0; i < buf.length / 2; i++) {
-    if (Math.abs(buf[i]) < threshold) {
-      r1 = i;
-      break;
-    }
-  }
-  for (let i = 1; i < buf.length / 2; i++) {
-    if (Math.abs(buf[buf.length - i]) < threshold) {
-      r2 = buf.length - i;
-      break;
-    }
-  }
-
-  const sliced = buf.subarray(r1, r2);
-  const size = sliced.length;
-  if (size < 64) return { frequency: null, rms };
-
-  const minLag = Math.floor(sampleRate / 1400);
-  const maxLag = Math.min(size - 1, Math.floor(sampleRate / 65));
-
-  const corr = new Float32Array(maxLag + 1);
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    let sum = 0;
-    for (let i = 0; i < size - lag; i++) {
-      sum += sliced[i] * sliced[i + lag];
-    }
-    corr[lag] = sum;
-  }
-
-  // Find first dip then global maximum
-  let d = minLag;
-  while (d + 1 <= maxLag && corr[d] > corr[d + 1]) {
-    d++;
-  }
-
-  let bestLag = -1;
-  let maxVal = -Infinity;
-  for (let lag = d; lag <= maxLag; lag++) {
-    if (corr[lag] > maxVal) {
-      maxVal = corr[lag];
-      bestLag = lag;
-    }
-  }
-
-  if (bestLag <= minLag || bestLag >= maxLag || maxVal <= 0) {
-    return { frequency: null, rms };
-  }
-
-  // Parabolic interpolation around bestLag
-  const x1 = corr[bestLag - 1];
-  const x2 = corr[bestLag];
-  const x3 = corr[bestLag + 1];
-  const denom = 2 * x2 - x1 - x3;
-  const shift = denom !== 0 ? (x3 - x1) / (2 * denom) : 0;
-
-  return {
-    frequency: sampleRate / (bestLag + shift),
-    rms,
-  };
 }
 
 export const audioEngine = new StudioAudioEngine();

@@ -11,11 +11,12 @@ import {
   SlidersHorizontal,
   Sun,
   Timer,
-  Volume2,
-  VolumeX,
+  X,
 } from 'lucide-react';
 import type { BeatTickEvent } from '../lib/audioEngine';
+import { clampBpm, getBeatsPerBar } from '../lib/defaults';
 import type { DrumPattern, MetronomeConfig, Subdivision, ThemeMode, TimeSignature } from '../types';
+import { TransportAdvancedPopover } from './TransportAdvancedPopover';
 
 interface TransportBarProps {
   config: MetronomeConfig;
@@ -34,6 +35,7 @@ interface TransportBarProps {
     running: boolean;
   } | null;
   onToggleTimerPause: () => void;
+  onDismissTimer: () => void;
 }
 
 const PATTERN_OPTIONS: Array<{ id: DrumPattern; label: string }> = [
@@ -69,10 +71,16 @@ export function TransportBar({
   onOpenSettings,
   activeTimer,
   onToggleTimerPause,
+  onDismissTimer,
 }: TransportBarProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [bpmDraft, setBpmDraft] = useState(String(config.bpm));
   const tapTimesRef = useRef<number[]>([]);
   const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setBpmDraft(String(config.bpm));
+  }, [config.bpm]);
 
   useEffect(() => {
     if (!advancedOpen) return;
@@ -86,8 +94,18 @@ export function TransportBar({
   }, [advancedOpen]);
 
   const setBpm = (bpm: number) => {
-    const clamped = Math.max(40, Math.min(240, Math.round(bpm)));
+    const clamped = clampBpm(bpm);
     onChangeConfig({ ...config, bpm: clamped });
+    setBpmDraft(String(clamped));
+  };
+
+  const commitBpmDraft = () => {
+    const parsed = Number(bpmDraft);
+    if (!bpmDraft.trim() || !Number.isFinite(parsed)) {
+      setBpmDraft(String(config.bpm));
+      return;
+    }
+    setBpm(parsed);
   };
 
   const handleTapTempo = () => {
@@ -107,7 +125,7 @@ export function TransportBar({
     }
   };
 
-  const beatsCount = config.timeSignature === '3/4' ? 3 : config.timeSignature === '6/8' ? 6 : 4;
+  const beatsCount = getBeatsPerBar(config.timeSignature);
   const activeBeat = isPlaying && lastBeat ? lastBeat.beatIndex : -1;
   const isMutedGap = isPlaying && Boolean(lastBeat?.isMutedGap);
 
@@ -119,11 +137,11 @@ export function TransportBar({
         borderColor: 'var(--border-subtle)',
       }}
     >
-      {/* Left: Brand & Play Transport */}
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2 pr-1">
+        {/* Left: Brand & Play Transport */}
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex items-center gap-2 pr-0.5">
           <span
-            className="flex h-7 w-7 items-center justify-center rounded-md border"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border"
             style={{
               backgroundColor: 'var(--accent-soft)',
               borderColor: 'var(--accent-border)',
@@ -133,7 +151,7 @@ export function TransportBar({
           >
             <Activity className="h-4 w-4" strokeWidth={2} />
           </span>
-          <span className="hidden text-sm font-semibold tracking-tight sm:inline">
+          <span className="hidden text-sm font-semibold tracking-tight 2xl:inline">
             ToBeGuitarHero
           </span>
         </div>
@@ -156,7 +174,7 @@ export function TransportBar({
           <span className="hidden md:inline">{isPlaying ? '停止' : '开拍'}</span>
         </button>
 
-        {/* BPM Cluster */}
+        {/* BPM Cluster (local draft prevents premature clamping while typing multi-digit BPM) */}
         <div
           className="flex items-center rounded-md border"
           style={{
@@ -174,13 +192,25 @@ export function TransportBar({
           </button>
           <div className="flex items-baseline gap-1 px-1.5">
             <input
-              type="number"
-              min={40}
-              max={240}
-              value={config.bpm}
-              onChange={(e) => setBpm(Number(e.target.value) || config.bpm)}
+              type="text"
+              inputMode="numeric"
+              value={bpmDraft}
+              onChange={(e) => {
+                const raw = e.target.value.replace(/[^\d]/g, '').slice(0, 3);
+                setBpmDraft(raw);
+              }}
+              onBlur={commitBpmDraft}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitBpmDraft();
+                  (e.target as HTMLInputElement).blur();
+                } else if (e.key === 'Escape') {
+                  setBpmDraft(String(config.bpm));
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
               aria-label="BPM 数值"
-              className="mono-num w-11 bg-transparent text-center text-sm font-semibold text-[var(--text-primary)] focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="mono-num w-11 bg-transparent text-center text-sm font-semibold text-[var(--text-primary)] focus:outline-none"
             />
             <span className="text-[11px] font-medium text-[var(--text-muted)]">BPM</span>
           </div>
@@ -316,27 +346,40 @@ export function TransportBar({
         )}
       </div>
 
-      {/* Right: Advanced Rhythm Popover, Timer, Theme, Settings, AI Tutor */}
+      {/* Right: Timer, Advanced Popover, Theme, Settings, AI Tutor */}
       <div className="flex items-center gap-2">
         {activeTimer && (
-          <button
-            type="button"
-            onClick={onToggleTimerPause}
-            title={`当前练习：${activeTimer.drillTitle}（点击暂停/继续）`}
-            className="btn-tactile hidden items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs md:flex cursor-pointer"
+          <div
+            className="hidden items-center overflow-hidden rounded-md border text-xs md:flex"
             style={{
               backgroundColor: activeTimer.running ? 'var(--ok-soft)' : 'var(--bg-elevated)',
               borderColor: activeTimer.running ? 'var(--ok-border)' : 'var(--border-subtle)',
               color: activeTimer.running ? 'var(--ok)' : 'var(--text-secondary)',
             }}
           >
-            <Timer className="h-3.5 w-3.5" />
-            <span className="max-w-28 truncate">{activeTimer.drillTitle}</span>
-            <span className="mono-num font-semibold">{formatTimer(activeTimer.remainingSeconds)}</span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleTimerPause}
+              title={`当前练习：${activeTimer.drillTitle}（点击暂停/继续）`}
+              className="btn-tactile flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer"
+            >
+              <Timer className="h-3.5 w-3.5 shrink-0" />
+              <span className="max-w-20 truncate 2xl:max-w-32">{activeTimer.drillTitle}</span>
+              <span className="mono-num font-semibold">{formatTimer(activeTimer.remainingSeconds)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onDismissTimer}
+              title="关闭计时器"
+              aria-label="关闭计时器"
+              className="btn-tactile border-l px-1.5 py-1.5 opacity-75 hover:opacity-100 cursor-pointer"
+              style={{ borderColor: activeTimer.running ? 'var(--ok-border)' : 'var(--border-subtle)' }}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
         )}
 
-        {/* Advanced Metronome Popover Trigger */}
         <div className="relative" ref={popoverRef}>
           <button
             type="button"
@@ -363,195 +406,10 @@ export function TransportBar({
           </button>
 
           {advancedOpen && (
-            <div
-              className="fixed right-4 top-16 z-50 w-80 rounded-xl border p-4"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-strong)',
-                boxShadow: 'var(--shadow-popover)',
-              }}
-            >
-              <div className="space-y-4">
-                {/* Mobile/small screen pattern selector */}
-                <div className="xl:hidden">
-                  <div className="mb-1.5 text-xs font-medium text-[var(--text-secondary)]">节拍音色 / 鼓点</div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {PATTERN_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onChangeConfig({ ...config, pattern: opt.id })}
-                        className="btn-tactile rounded border py-1 text-xs cursor-pointer"
-                        style={{
-                          backgroundColor: config.pattern === opt.id ? 'var(--accent-soft)' : 'var(--bg-panel)',
-                          borderColor: config.pattern === opt.id ? 'var(--accent-border)' : 'var(--border-subtle)',
-                          color: config.pattern === opt.id ? 'var(--accent)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Volume */}
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-                      {config.volume === 0 ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-                      输出音量（蓝牙音箱混音）
-                    </span>
-                    <span className="mono-num text-[var(--text-muted)]">{Math.round(config.volume * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={config.volume}
-                    onChange={(e) => onChangeConfig({ ...config, volume: Number(e.target.value) })}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </div>
-
-                <div className="h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-
-                {/* Speed Trainer */}
-                <div className="space-y-2">
-                  <label className="flex items-center justify-between cursor-pointer">
-                    <span className="text-xs font-semibold text-[var(--text-primary)]">
-                      自动递进提速 (Speed Trainer)
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={config.speedTrainer.enabled}
-                      onChange={(e) =>
-                        onChangeConfig({
-                          ...config,
-                          speedTrainer: { ...config.speedTrainer, enabled: e.target.checked },
-                        })
-                      }
-                      className="h-4 w-4 accent-[var(--accent)]"
-                    />
-                  </label>
-                  <div className="grid grid-cols-3 gap-2 text-xs">
-                    <label className="space-y-1">
-                      <span className="text-[var(--text-muted)]">每几小节</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={32}
-                        value={config.speedTrainer.everyBars}
-                        onChange={(e) =>
-                          onChangeConfig({
-                            ...config,
-                            speedTrainer: { ...config.speedTrainer, everyBars: Math.max(1, Number(e.target.value)) },
-                          })
-                        }
-                        className="mono-num w-full rounded border bg-[var(--bg-inset)] px-2 py-1 text-[var(--text-primary)]"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[var(--text-muted)]">递增 BPM</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={20}
-                        value={config.speedTrainer.stepBpm}
-                        onChange={(e) =>
-                          onChangeConfig({
-                            ...config,
-                            speedTrainer: { ...config.speedTrainer, stepBpm: Math.max(1, Number(e.target.value)) },
-                          })
-                        }
-                        className="mono-num w-full rounded border bg-[var(--bg-inset)] px-2 py-1 text-[var(--text-primary)]"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[var(--text-muted)]">上限 BPM</span>
-                      <input
-                        type="number"
-                        min={50}
-                        max={240}
-                        value={config.speedTrainer.maxBpm}
-                        onChange={(e) =>
-                          onChangeConfig({
-                            ...config,
-                            speedTrainer: { ...config.speedTrainer, maxBpm: Math.min(240, Number(e.target.value)) },
-                          })
-                        }
-                        className="mono-num w-full rounded border bg-[var(--bg-inset)] px-2 py-1 text-[var(--text-primary)]"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                <div className="h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-
-                {/* Gap Click */}
-                <div className="space-y-2">
-                  <label className="flex items-center justify-between cursor-pointer">
-                    <span className="text-xs font-semibold text-[var(--text-primary)]">
-                      静音小节训练 (Gap Click)
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={config.gapClick.enabled}
-                      onChange={(e) =>
-                        onChangeConfig({
-                          ...config,
-                          gapClick: { ...config.gapClick, enabled: e.target.checked },
-                        })
-                      }
-                      className="h-4 w-4 accent-[var(--accent)]"
-                    />
-                  </label>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <label className="space-y-1">
-                      <span className="text-[var(--text-muted)]">发声小节数</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={16}
-                        value={config.gapClick.playBars}
-                        onChange={(e) =>
-                          onChangeConfig({
-                            ...config,
-                            gapClick: { ...config.gapClick, playBars: Math.max(1, Number(e.target.value)) },
-                          })
-                        }
-                        className="mono-num w-full rounded border bg-[var(--bg-inset)] px-2 py-1 text-[var(--text-primary)]"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[var(--text-muted)]">静音小节数</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={8}
-                        value={config.gapClick.muteBars}
-                        onChange={(e) =>
-                          onChangeConfig({
-                            ...config,
-                            gapClick: { ...config.gapClick, muteBars: Math.max(1, Number(e.target.value)) },
-                          })
-                        }
-                        className="mono-num w-full rounded border bg-[var(--bg-inset)] px-2 py-1 text-[var(--text-primary)]"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      />
-                    </label>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <TransportAdvancedPopover config={config} onChangeConfig={onChangeConfig} />
           )}
         </div>
 
-        {/* Theme Switch */}
         <button
           type="button"
           onClick={onToggleTheme}
@@ -566,7 +424,6 @@ export function TransportBar({
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>
 
-        {/* Settings */}
         <button
           type="button"
           onClick={onOpenSettings}
@@ -581,7 +438,6 @@ export function TransportBar({
           <Settings className="h-4 w-4" />
         </button>
 
-        {/* AI Tutor Drawer Toggle */}
         <button
           type="button"
           onClick={onToggleAi}

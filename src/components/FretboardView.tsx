@@ -16,14 +16,14 @@ interface FretboardViewProps {
   onAskAi: (question: string, attachments: AiAttachment[]) => void;
 }
 
-const FRET_COUNT = 15;
-const SINGLE_MARKERS = new Set([3, 5, 7, 9, 15]);
-const DOUBLE_MARKERS = new Set([12]);
+const SINGLE_MARKERS = new Set([3, 5, 7, 9, 15, 17, 19, 21]);
+const DOUBLE_MARKERS = new Set([12, 24]);
 
 export function FretboardView({ onAskAi }: FretboardViewProps) {
   const [rootIndex, setRootIndex] = useState<number>(9); // A
   const [scaleId, setScaleId] = useState<string>('minor-pentatonic');
   const [tuningId, setTuningId] = useState<string>('standard');
+  const [fretCount, setFretCount] = useState<15 | 24>(15);
   const [labelMode, setLabelMode] = useState<'note' | 'interval'>('note');
   const [lastPlucked, setLastPlucked] = useState<{
     stringNum: number;
@@ -168,46 +168,80 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
           ))}
         </select>
 
-        {/* Note vs Interval Toggle */}
-        <div
-          className="ml-auto flex rounded-md border p-0.5 text-xs"
-          style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
-        >
-          <button
-            type="button"
-            onClick={() => setLabelMode('note')}
-            className="rounded px-2.5 py-1 font-medium cursor-pointer"
-            style={{
-              backgroundColor: labelMode === 'note' ? 'var(--bg-elevated)' : 'transparent',
-              color: labelMode === 'note' ? 'var(--text-primary)' : 'var(--text-muted)',
-            }}
+        {/* Fret span 15 / 24 + Note vs Interval Toggle */}
+        <div className="ml-auto flex items-center gap-2">
+          <div
+            className="flex rounded-md border p-0.5 text-xs"
+            style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
           >
-            音名
-          </button>
-          <button
-            type="button"
-            onClick={() => setLabelMode('interval')}
-            className="rounded px-2.5 py-1 font-medium cursor-pointer"
-            style={{
-              backgroundColor: labelMode === 'interval' ? 'var(--bg-elevated)' : 'transparent',
-              color: labelMode === 'interval' ? 'var(--text-primary)' : 'var(--text-muted)',
-            }}
+            <button
+              type="button"
+              onClick={() => setFretCount(15)}
+              className="mono-num rounded px-2 py-1 font-medium cursor-pointer"
+              style={{
+                backgroundColor: fretCount === 15 ? 'var(--bg-elevated)' : 'transparent',
+                color: fretCount === 15 ? 'var(--text-primary)' : 'var(--text-muted)',
+              }}
+            >
+              15品
+            </button>
+            <button
+              type="button"
+              onClick={() => setFretCount(24)}
+              className="mono-num rounded px-2 py-1 font-medium cursor-pointer"
+              style={{
+                backgroundColor: fretCount === 24 ? 'var(--bg-elevated)' : 'transparent',
+                color: fretCount === 24 ? 'var(--text-primary)' : 'var(--text-muted)',
+              }}
+            >
+              24品
+            </button>
+          </div>
+
+          <div
+            className="flex rounded-md border p-0.5 text-xs"
+            style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
           >
-            音程级数
-          </button>
+            <button
+              type="button"
+              onClick={() => setLabelMode('note')}
+              className="rounded px-2.5 py-1 font-medium cursor-pointer"
+              style={{
+                backgroundColor: labelMode === 'note' ? 'var(--bg-elevated)' : 'transparent',
+                color: labelMode === 'note' ? 'var(--text-primary)' : 'var(--text-muted)',
+              }}
+            >
+              音名
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabelMode('interval')}
+              className="rounded px-2.5 py-1 font-medium cursor-pointer"
+              style={{
+                backgroundColor: labelMode === 'interval' ? 'var(--bg-elevated)' : 'transparent',
+                color: labelMode === 'interval' ? 'var(--text-primary)' : 'var(--text-muted)',
+              }}
+            >
+              音程级数
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Fretboard Canvas */}
       <div
-        className="overflow-x-auto rounded-xl border p-4"
+        className="rounded-xl border p-4"
         style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
       >
-        <div className="min-w-[820px]">
+        <div className="overflow-x-auto pb-1">
+          <div style={{ minWidth: fretCount === 24 ? '1220px' : '820px' }}>
           {/* Fret Numbers Header */}
-          <div className="mb-2 grid grid-cols-[54px_repeat(15,minmax(0,1fr))] text-center">
+          <div
+            className="mb-2 grid text-center"
+            style={{ gridTemplateColumns: `54px repeat(${fretCount}, minmax(0, 1fr))` }}
+          >
             <span className="mono-num text-[11px] font-medium text-[var(--text-muted)]">空弦</span>
-            {Array.from({ length: FRET_COUNT }, (_, i) => i + 1).map((fret) => (
+            {Array.from({ length: fretCount }, (_, i) => i + 1).map((fret) => (
               <span
                 key={fret}
                 className="mono-num text-[11px] font-medium"
@@ -232,9 +266,12 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
             }}
           >
             {/* Fret inlay markers */}
-            <div className="pointer-events-none absolute inset-0 grid grid-cols-[54px_repeat(15,minmax(0,1fr))]">
+            <div
+              className="pointer-events-none absolute inset-0 grid"
+              style={{ gridTemplateColumns: `54px repeat(${fretCount}, minmax(0, 1fr))` }}
+            >
               <div />
-              {Array.from({ length: FRET_COUNT }, (_, i) => i + 1).map((fret) => (
+              {Array.from({ length: fretCount }, (_, i) => i + 1).map((fret) => (
                 <div key={fret} className="relative flex flex-col items-center justify-center">
                   {SINGLE_MARKERS.has(fret) && (
                     <span
@@ -264,7 +301,8 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
               return (
                 <div
                   key={stringNum}
-                  className="relative grid h-10 grid-cols-[54px_repeat(15,minmax(0,1fr))] items-center"
+                  className="relative grid h-10 items-center"
+                  style={{ gridTemplateColumns: `54px repeat(${fretCount}, minmax(0, 1fr))` }}
                 >
                   {/* Continuous horizontal string wire */}
                   <div
@@ -276,7 +314,7 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
                     }}
                   />
 
-                  {Array.from({ length: FRET_COUNT + 1 }, (_, fret) => {
+                  {Array.from({ length: fretCount + 1 }, (_, fret) => {
                     const midi = openMidi + fret;
                     const noteClass = ((midi % 12) + 12) % 12;
                     const semitone = (noteClass - rootIndex + 12) % 12;
@@ -330,6 +368,7 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
               );
             })}
           </div>
+        </div>
         </div>
 
         {/* Scale Theory Summary Footer */}

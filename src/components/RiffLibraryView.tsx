@@ -1,5 +1,6 @@
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import {
+  AudioWaveform,
   Bot,
   CalendarPlus,
   Check,
@@ -15,6 +16,9 @@ import type { AiAttachment, GuitarRiff, PracticeDrill, ScoreViewMode, ThemeMode 
 import { RiffEditorForm, type RiffFormData } from './RiffEditorForm';
 
 const RiffScoreRenderer = lazy(() => import('./RiffScoreRenderer'));
+const RiffTranscriberPanel = lazy(() =>
+  import('./RiffTranscriberPanel').then((m) => ({ default: m.RiffTranscriberPanel })),
+);
 
 interface RiffLibraryViewProps {
   riffs: GuitarRiff[];
@@ -42,6 +46,7 @@ export function RiffLibraryView({
   const [selectedId, setSelectedId] = useState<string | null>(() => riffs[0]?.id ?? null);
   const [viewMode, setViewMode] = useState<ScoreViewMode>('both');
   const [editorMode, setEditorMode] = useState<'closed' | 'create' | 'edit'>('closed');
+  const [transcriberOpen, setTranscriberOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [addedDrillToast, setAddedDrillToast] = useState<string | null>(null);
   const [gpPreview, setGpPreview] = useState<{ name: string; buffer: ArrayBuffer } | null>(null);
@@ -77,6 +82,22 @@ export function RiffLibraryView({
     }
     setGpPreview(null);
     setEditorMode('closed');
+    setTranscriberOpen(false);
+  };
+
+  const handleSaveTranscribedRiff = (data: RiffFormData) => {
+    const now = new Date().toISOString();
+    const created: GuitarRiff = {
+      ...data,
+      id: `riff-${Date.now()}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    onChangeRiffs([created, ...riffs]);
+    setSelectedId(created.id);
+    setGpPreview(null);
+    setEditorMode('closed');
+    setTranscriberOpen(false);
   };
 
   const handleDeleteRiff = (id: string) => {
@@ -131,6 +152,23 @@ export function RiffLibraryView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              setTranscriberOpen((open) => !open);
+              setEditorMode('closed');
+            }}
+            className="btn-tactile flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer"
+            style={{
+              backgroundColor: transcriberOpen ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+              borderColor: transcriberOpen ? 'var(--accent-border)' : 'var(--border-subtle)',
+              color: transcriberOpen ? 'var(--accent)' : 'var(--text-primary)',
+            }}
+          >
+            <AudioWaveform className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>{transcriberOpen ? '收起听扒台' : '音频听扒台'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => gpInputRef.current?.click()}
             className="btn-tactile flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
@@ -151,7 +189,10 @@ export function RiffLibraryView({
 
           <button
             type="button"
-            onClick={() => setEditorMode((m) => (m === 'create' ? 'closed' : 'create'))}
+            onClick={() => {
+              setTranscriberOpen(false);
+              setEditorMode((m) => (m === 'create' ? 'closed' : 'create'));
+            }}
             className="btn-tactile flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold cursor-pointer"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-ink)' }}
           >
@@ -172,6 +213,21 @@ export function RiffLibraryView({
         >
           {gpImportError}
         </div>
+      )}
+
+      {transcriberOpen && (
+        <Suspense
+          fallback={
+            <div className="h-44 animate-pulse rounded-xl border bg-[var(--bg-panel)]" style={{ borderColor: 'var(--border-subtle)' }} />
+          }
+        >
+          <RiffTranscriberPanel
+            theme={theme}
+            viewMode={viewMode}
+            onSaveRiff={handleSaveTranscribedRiff}
+            onClose={() => setTranscriberOpen(false)}
+          />
+        </Suspense>
       )}
 
       {editorMode !== 'closed' && (

@@ -1,6 +1,8 @@
 export type ThemeMode = 'dark' | 'light';
 
-export type NavSection = 'practice' | 'books' | 'fretboard';
+export type NavSection = 'practice' | 'riffs' | 'books' | 'fretboard';
+
+export type ScoreViewMode = 'both' | 'tab' | 'score';
 
 export type TimeSignature = '4/4' | '3/4' | '6/8';
 
@@ -38,6 +40,18 @@ export interface PracticeDrill {
   currentBpm: number;
   targetBpm: number;
   notes?: string;
+}
+
+export interface GuitarRiff {
+  id: string;
+  title: string;
+  style: string;
+  tuningId: string;
+  bpm: number;
+  alphaTex: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface DrillCompletion {

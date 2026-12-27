@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { clampBpm } from '../lib/defaults';
+import { BPM_MAX, BPM_MIN, parseClampedInt } from '../lib/defaults';
 import { TUNING_PRESETS } from '../lib/musicTheory';
 import type { GuitarRiff } from '../types';
 
@@ -28,7 +28,7 @@ export function RiffEditorForm({ initial, onCancel, onSubmit }: RiffEditorFormPr
       title: title.trim(),
       style: style.trim() || '综合',
       tuningId,
-      bpm: clampBpm(Number(bpmDraft)),
+      bpm: parseClampedInt(bpmDraft, BPM_MIN, BPM_MAX, initial?.bpm ?? 90),
       alphaTex: alphaTex.trim(),
       notes: notes.trim() || undefined,
     });

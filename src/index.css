@@ -1,0 +1,325 @@
+@import "tailwindcss";
+
+:root {
+  /* Motion tokens from oil-motion-effect */
+  --spring-snap: linear(
+    0, 0.0543, 0.1756, 0.3201, 0.4626, 0.59, 0.697, 0.7828, 0.8491, 0.8987, 0.9346, 0.9598, 0.977,
+    0.9883, 1
+  );
+  --spring-snap-duration: 229ms;
+
+  --spring-glide: linear(
+    0, 0.0246, 0.0841, 0.1626, 0.2493, 0.3371, 0.4216, 0.5002, 0.5716, 0.6352, 0.6912, 0.7399,
+    0.7819, 0.8178, 0.8483, 0.8741, 0.8958, 0.9139, 0.9291, 0.9417, 0.9521, 0.9608, 0.9679, 0.9738,
+    0.9786, 0.9826, 0.9858, 0.9885, 0.9906, 0.9924, 0.9939, 1
+  );
+  --spring-glide-duration: 380ms;
+
+  --spring-pop: linear(
+    0, 0.0424, 0.1461, 0.2814, 0.4268, 0.5671, 0.6931, 0.7997, 0.8852, 0.9501, 0.9965, 1.027,
+    1.0449, 1.0529, 1.054, 1.0504, 1.0441, 1.0365, 1.0286, 1.0212, 1.0147, 1.0092, 1
+  );
+  --spring-pop-duration: 320ms;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-exit: cubic-bezier(0.55, 0, 1, 0.45);
+
+  --font-sans: "Instrument Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Studio Dark — Tube Amp & DAW Surface */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #111214;
+  --bg-panel: #17191c;
+  --bg-elevated: #1e2126;
+  --bg-hover: #262a31;
+  --bg-inset: #0d0e10;
+
+  --border-subtle: #262a32;
+  --border-strong: #373d48;
+
+  --text-primary: #ece9e2;
+  --text-secondary: #a8a49b;
+  --text-muted: #7c7972;
+
+  --accent: #e58a2e;
+  --accent-hover: #f09a42;
+  --accent-ink: #141210;
+  --accent-soft: rgba(229, 138, 46, 0.14);
+  --accent-border: rgba(229, 138, 46, 0.36);
+
+  --ok: #36b57f;
+  --ok-soft: rgba(54, 181, 127, 0.14);
+  --ok-border: rgba(54, 181, 127, 0.34);
+
+  --danger: #e25b49;
+  --danger-soft: rgba(226, 91, 73, 0.15);
+  --danger-border: rgba(226, 91, 73, 0.36);
+
+  --fretboard-wood: #1d1815;
+  --fretboard-inlay: #6b645c;
+  --fretboard-wire: #5c5a56;
+  --fretboard-nut: #d8d1c5;
+  --string-color: #9e9a92;
+
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.45);
+}
+
+/* Warm Paper Studio — Archival Sheet Music Surface */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f4f1ea;
+  --bg-panel: #ebe6dc;
+  --bg-elevated: #fcfbf8;
+  --bg-hover: #e3ddd0;
+  --bg-inset: #e6e0d4;
+
+  --border-subtle: #dad3c4;
+  --border-strong: #bfb6a3;
+
+  --text-primary: #1b1a17;
+  --text-secondary: #534f46;
+  --text-muted: #706a5f;
+
+  --accent: #c45e12;
+  --accent-hover: #a84f0d;
+  --accent-ink: #fcfbf8;
+  --accent-soft: rgba(196, 94, 18, 0.11);
+  --accent-border: rgba(196, 94, 18, 0.32);
+
+  --ok: #1d8257;
+  --ok-soft: rgba(29, 130, 87, 0.12);
+  --ok-border: rgba(29, 130, 87, 0.3);
+
+  --danger: #c0392b;
+  --danger-soft: rgba(192, 57, 43, 0.12);
+  --danger-border: rgba(192, 57, 43, 0.3);
+
+  --fretboard-wood: #2d221c;
+  --fretboard-inlay: #9b9084;
+  --fretboard-wire: #827c75;
+  --fretboard-nut: #ebe3d5;
+  --string-color: #c2bcb2;
+
+  --shadow-popover: 0 12px 32px rgba(27, 26, 23, 0.14), 0 2px 8px rgba(27, 26, 23, 0.08);
+  --shadow-drawer: -10px 0 28px rgba(27, 26, 23, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+input,
+textarea,
+select {
+  caret-color: var(--accent);
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Custom studio scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Tabular mono numbers for BPM, timers, cents, fret counts */
+.mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile studio controls — never transition: all */
+.btn-tactile {
+  transition:
+    transform var(--spring-snap-duration) var(--spring-snap),
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+
+.btn-tactile:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.drawer-glide {
+  transition:
+    transform var(--spring-glide-duration) var(--spring-glide),
+    opacity 220ms var(--ease-out);
+}
+
+.badge-pop {
+  animation: badgeSettle var(--spring-snap-duration) var(--spring-snap);
+}
+
+@keyframes badgeSettle {
+  from {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* PDF dark eye-care filter */
+.pdf-canvas-dark {
+  filter: invert(0.89) hue-rotate(180deg) contrast(0.94);
+}
+
+/* Minimal PDF.js text layer positioning */
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  user-select: text;
+}
+
+.pdf-text-layer span {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text-layer ::selection {
+  background: rgba(229, 138, 46, 0.34);
+  color: transparent;
+}
+
+/* Markdown prose inside AI Tutor & Journal preview */
+.studio-prose {
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: var(--text-primary);
+  max-width: 72ch;
+}
+
+.studio-prose p {
+  margin: 0.45em 0;
+}
+
+.studio-prose p:first-child {
+  margin-top: 0;
+}
+
+.studio-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.studio-prose h1,
+.studio-prose h2,
+.studio-prose h3 {
+  font-weight: 600;
+  margin-top: 1.1em;
+  margin-bottom: 0.4em;
+  line-height: 1.3;
+}
+
+.studio-prose ul,
+.studio-prose ol {
+  padding-left: 1.3rem;
+  margin: 0.45em 0;
+}
+
+.studio-prose li {
+  margin: 0.25em 0;
+}
+
+.studio-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+
+.studio-prose pre {
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  overflow-x: auto;
+  margin: 0.6em 0;
+}
+
+.studio-prose pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.studio-prose blockquote {
+  margin: 0.6em 0;
+  padding: 0.45rem 0.85rem;
+  border-radius: 6px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

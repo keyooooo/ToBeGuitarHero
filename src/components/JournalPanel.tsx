@@ -181,10 +181,27 @@ export function JournalPanel({
           {entry.completions.map((c, idx) => (
             <span
               key={`${c.drillId}-${idx}`}
-              className="mono-num rounded border px-2 py-0.5 text-[var(--text-secondary)]"
+              className="mono-num flex items-center gap-1.5 rounded border px-2 py-0.5 text-[var(--text-secondary)]"
               style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
             >
-              {c.title} · {c.bpm} BPM · {c.minutes}m
+              <span>
+                {c.title} · {c.bpm} BPM · {c.minutes}m
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateEntry((curr) => ({
+                    ...curr,
+                    totalMinutes: Math.max(0, curr.totalMinutes - c.minutes),
+                    completions: curr.completions.filter((_, i) => i !== idx),
+                  }))
+                }
+                title="撤销这条打卡记录"
+                aria-label={`撤销 ${c.title} 打卡`}
+                className="text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
             </span>
           ))}
         </div>

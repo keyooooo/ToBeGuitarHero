@@ -3,9 +3,11 @@ import ReactMarkdown from 'react-markdown';
 import {
   ArrowDown,
   Bot,
+  CalendarPlus,
   Check,
   Copy,
   Image as ImageIcon,
+  Music2,
   NotebookPen,
   Send,
   Settings,
@@ -13,7 +15,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { parseAiProposals, type SuggestedDrill, type SuggestedRiff } from '../lib/aiActions';
 import { buildCopyablePrompt, streamAiReply, type AiProxyStatus } from '../lib/aiClient';
+import { TUNING_PRESETS } from '../lib/musicTheory';
 import type { AiAttachment, AiMessage, AiSettings } from '../types';
 
 interface AiTutorDrawerProps {
@@ -25,6 +29,8 @@ interface AiTutorDrawerProps {
   pendingPrompt: { text: string; attachments: AiAttachment[] } | null;
   onConsumePending: () => void;
   onSaveAnswerToJournal: (markdownSnippet: string) => void;
+  onAcceptSuggestedDrill: (drill: SuggestedDrill) => void;
+  onAcceptSuggestedRiff: (riff: SuggestedRiff) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -51,6 +57,8 @@ export function AiTutorDrawer({
   pendingPrompt,
   onConsumePending,
   onSaveAnswerToJournal,
+  onAcceptSuggestedDrill,
+  onAcceptSuggestedRiff,
 }: AiTutorDrawerProps) {
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [input, setInput] = useState('');
@@ -59,6 +67,7 @@ export function AiTutorDrawer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [acceptedKeys, setAcceptedKeys] = useState<Record<string, boolean>>({});
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -392,28 +401,133 @@ export function AiTutorDrawer({
 
                   {isUser ? (
                     <p className="whitespace-pre-wrap text-sm text-[var(--text-primary)]">{msg.content}</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {msg.reasoning && (
-                        <details
-                          className="rounded-md border px-2.5 py-1.5 text-xs text-[var(--text-muted)]"
-                          style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
-                        >
-                          <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)]">
-                            {msg.content ? '查看私教思考过程' : '私教正在深度思考…'}
-                          </summary>
-                          <p className="mt-1.5 whitespace-pre-wrap leading-relaxed">{msg.reasoning}</p>
-                        </details>
-                      )}
-                      <div className="studio-prose">
-                        {msg.content ? (
-                          <ReactMarkdown>{msg.content}</ReactMarkdown>
-                        ) : !msg.reasoning ? (
-                          <span className="text-xs text-[var(--text-muted)]">私教思考中…</span>
-                        ) : null}
+                  ) : (() => {
+                    const parsed = parseAiProposals(msg.content);
+                    return (
+                      <div className="space-y-2.5">
+                        {msg.reasoning && (
+                          <details
+                            className="rounded-md border px-2.5 py-1.5 text-xs text-[var(--text-muted)]"
+                            style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
+                          >
+                            <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)]">
+                              {msg.content ? '查看私教思考过程' : '私教正在深度思考…'}
+                            </summary>
+                            <p className="mt-1.5 whitespace-pre-wrap leading-relaxed">{msg.reasoning}</p>
+                          </details>
+                        )}
+                        <div className="studio-prose">
+                          {parsed.cleanMarkdown ? (
+                            <ReactMarkdown>{parsed.cleanMarkdown}</ReactMarkdown>
+                          ) : !msg.reasoning && parsed.drills.length === 0 && parsed.riffs.length === 0 ? (
+                            <span className="text-xs text-[var(--text-muted)]">私教思考中…</span>
+                          ) : null}
+                        </div>
+
+                        {parsed.drills.map((drill, dIdx) => {
+                          const key = `${msg.id}-drill-${dIdx}`;
+                          const accepted = Boolean(acceptedKeys[key]);
+                          return (
+                            <div
+                              key={key}
+                              className="rounded-lg border p-2.5 text-xs"
+                              style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-strong)' }}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="font-semibold text-[var(--text-primary)]">{drill.title}</div>
+                                  <div className="mono-num mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                    {drill.currentBpm} → {drill.targetBpm} BPM · {drill.targetMinutes} 分钟
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={accepted}
+                                  onClick={() => {
+                                    onAcceptSuggestedDrill(drill);
+                                    setAcceptedKeys((prev) => ({ ...prev, [key]: true }));
+                                  }}
+                                  className="btn-tactile flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer disabled:cursor-default"
+                                  style={{
+                                    backgroundColor: accepted ? 'var(--ok-soft)' : 'var(--accent)',
+                                    borderColor: accepted ? 'var(--ok-border)' : 'var(--accent)',
+                                    color: accepted ? 'var(--ok)' : 'var(--accent-ink)',
+                                  }}
+                                >
+                                  {accepted ? (
+                                    <>
+                                      <Check className="h-3 w-3" />
+                                      <span>已加入菜单</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <CalendarPlus className="h-3 w-3" />
+                                      <span>加入每日练习</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                              {drill.notes && (
+                                <p className="mt-1.5 text-[11px] text-[var(--text-secondary)]">{drill.notes}</p>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {parsed.riffs.map((riff, rIdx) => {
+                          const key = `${msg.id}-riff-${rIdx}`;
+                          const accepted = Boolean(acceptedKeys[key]);
+                          const tuningName =
+                            TUNING_PRESETS.find((t) => t.id === riff.tuningId)?.shortLabel ?? 'E A D G B e';
+                          return (
+                            <div
+                              key={key}
+                              className="rounded-lg border p-2.5 text-xs"
+                              style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--accent-border)' }}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="font-semibold text-[var(--text-primary)]">{riff.title}</div>
+                                  <div className="mono-num mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                    {riff.style} · {tuningName} · {riff.bpm} BPM
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={accepted}
+                                  onClick={() => {
+                                    onAcceptSuggestedRiff(riff);
+                                    setAcceptedKeys((prev) => ({ ...prev, [key]: true }));
+                                  }}
+                                  className="btn-tactile flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer disabled:cursor-default"
+                                  style={{
+                                    backgroundColor: accepted ? 'var(--ok-soft)' : 'var(--accent-soft)',
+                                    borderColor: accepted ? 'var(--ok-border)' : 'var(--accent-border)',
+                                    color: accepted ? 'var(--ok)' : 'var(--accent)',
+                                  }}
+                                >
+                                  {accepted ? (
+                                    <>
+                                      <Check className="h-3 w-3" />
+                                      <span>已存段子谱库</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Music2 className="h-3 w-3" />
+                                      <span>存为段子谱</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                              {riff.notes && (
+                                <p className="mt-1.5 text-[11px] text-[var(--text-secondary)]">{riff.notes}</p>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
 
                 {!isUser && msg.content.trim() && (

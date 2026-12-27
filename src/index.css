@@ -65,6 +65,14 @@
   --fretboard-nut: #d8d1c5;
   --string-color: #9e9a92;
 
+  /* Heatmap ramp: Studio Dark -> Blue depth */
+  --heat-0: #15171b;
+  --heat-future: rgba(236, 233, 226, 0.03);
+  --heat-1: #163354;
+  --heat-2: #1f5391;
+  --heat-3: #2f7de1;
+  --heat-4: #60a5fa;
+
   --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
   --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.45);
 }
@@ -104,6 +112,14 @@
   --fretboard-wire: #827c75;
   --fretboard-nut: #ebe3d5;
   --string-color: #c2bcb2;
+
+  /* Heatmap ramp: Warm Paper Light -> GitHub Halloween Orange */
+  --heat-0: #e7e1d5;
+  --heat-future: rgba(27, 26, 23, 0.03);
+  --heat-1: #ffee4a;
+  --heat-2: #ffc501;
+  --heat-3: #fe9600;
+  --heat-4: #b84b00;
 
   --shadow-popover: 0 12px 32px rgba(27, 26, 23, 0.14), 0 2px 8px rgba(27, 26, 23, 0.08);
   --shadow-drawer: -10px 0 28px rgba(27, 26, 23, 0.12);

@@ -4,6 +4,7 @@ import {
   BookOpen,
   CalendarCheck2,
   Grid3x3,
+  Music2,
   PanelLeftClose,
   PanelLeftOpen,
   X,
@@ -12,8 +13,10 @@ import { AiTutorDrawer } from './components/AiTutorDrawer';
 import { FretboardView } from './components/FretboardView';
 import { PdfLibraryView } from './components/PdfLibraryView';
 import { PracticeDashboard } from './components/PracticeDashboard';
+import { RiffLibraryView } from './components/RiffLibraryView';
 import { SettingsModal } from './components/SettingsModal';
 import { TransportBar } from './components/TransportBar';
+import type { SuggestedDrill, SuggestedRiff } from './lib/aiActions';
 import { fetchAiProxyStatus, type AiProxyStatus } from './lib/aiClient';
 import { audioEngine, type BeatTickEvent } from './lib/audioEngine';
 import {
@@ -28,12 +31,16 @@ import {
   loadAiSettings,
   loadDrills,
   loadJournals,
+  loadJourneyStartDate,
   loadMetronome,
+  loadRiffs,
   loadTheme,
   saveAiSettings,
   saveDrills,
   saveJournals,
+  saveJourneyStartDate,
   saveMetronome,
+  saveRiffs,
   saveTheme,
   subscribeStorageErrors,
   type ParsedBackupPayload,
@@ -42,6 +49,7 @@ import type {
   AiAttachment,
   AiSettings,
   DailyJournalEntry,
+  GuitarRiff,
   MetronomeConfig,
   NavSection,
   PracticeDrill,
@@ -50,6 +58,7 @@ import type {
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof CalendarCheck2 }> = [
   { id: 'practice', label: '今日练琴', icon: CalendarCheck2 },
+  { id: 'riffs', label: '段子谱库', icon: Music2 },
   { id: 'books', label: '教材书架', icon: BookOpen },
   { id: 'fretboard', label: '指板乐理', icon: Grid3x3 },
 ];
@@ -65,9 +74,11 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [lastBeat, setLastBeat] = useState<BeatTickEvent | null>(null);
 
-  // Practice & Journals
+  // Practice, Riffs & Journals
   const [drills, setDrills] = useState<PracticeDrill[]>(() => loadDrills());
+  const [riffs, setRiffs] = useState<GuitarRiff[]>(() => loadRiffs());
   const [journals, setJournals] = useState<Record<string, DailyJournalEntry>>(() => loadJournals());
+  const [journeyStartDate, setJourneyStartDate] = useState<string>(() => loadJourneyStartDate());
   const [activeTimer, setActiveTimer] = useState<{
     drillId: string;
     drillTitle: string;
@@ -108,8 +119,16 @@ export default function App() {
   }, [drills]);
 
   useEffect(() => {
+    saveRiffs(riffs);
+  }, [riffs]);
+
+  useEffect(() => {
     saveJournals(journals);
   }, [journals]);
+
+  useEffect(() => {
+    saveJourneyStartDate(journeyStartDate);
+  }, [journeyStartDate]);
 
   useEffect(() => {
     saveAiSettings(aiSettings);
@@ -131,7 +150,6 @@ export default function App() {
     };
   }, []);
 
-  // Play completion chime outside of state updater so StrictMode never double-fires
   useEffect(() => {
     if (timerChimeCount > 0) {
       audioEngine.playGuitarTone(659.25, 0.7);
@@ -142,6 +160,7 @@ export default function App() {
     if (audioEngine.getIsPlaying()) {
       audioEngine.stopMetronome();
       setIsPlaying(false);
+      setActiveTimer((prev) => (prev && prev.running ? { ...prev, running: false } : prev));
     } else {
       audioEngine.startMetronome(metronome);
       setIsPlaying(true);
@@ -200,7 +219,29 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [activeTimer?.running]);
 
-  const handleStartDrill = (drill: PracticeDrill) => {
+  /** Toggle active drill: start -> pause (stops timer & metronome) -> resume */
+  const handleToggleDrill = (drill: PracticeDrill) => {
+    if (activeTimer?.drillId === drill.id) {
+      if (activeTimer.running) {
+        setActiveTimer({ ...activeTimer, running: false });
+        if (audioEngine.getIsPlaying()) {
+          audioEngine.stopMetronome();
+          setIsPlaying(false);
+        }
+      } else {
+        const nextRemaining =
+          activeTimer.remainingSeconds > 0 ? activeTimer.remainingSeconds : drill.targetMinutes * 60;
+        const nextConfig: MetronomeConfig = { ...metronome, bpm: drill.currentBpm };
+        setMetronome(nextConfig);
+        setActiveTimer({ ...activeTimer, remainingSeconds: nextRemaining, running: true });
+        if (!audioEngine.getIsPlaying()) {
+          audioEngine.startMetronome(nextConfig);
+          setIsPlaying(true);
+        }
+      }
+      return;
+    }
+
     const nextConfig: MetronomeConfig = { ...metronome, bpm: drill.currentBpm };
     setMetronome(nextConfig);
     setActiveTimer({
@@ -219,17 +260,59 @@ export default function App() {
     setActiveTimer((prev) => {
       if (!prev) return null;
       if (prev.remainingSeconds === 0) return null;
-      return { ...prev, running: !prev.running };
+      const nextRunning = !prev.running;
+      if (!nextRunning && audioEngine.getIsPlaying()) {
+        audioEngine.stopMetronome();
+        setIsPlaying(false);
+      } else if (nextRunning && !audioEngine.getIsPlaying()) {
+        audioEngine.startMetronome(metronome);
+        setIsPlaying(true);
+      }
+      return { ...prev, running: nextRunning };
     });
+  };
+
+  const handleLoadBpmToMetronome = (bpm: number) => {
+    const nextConfig: MetronomeConfig = { ...metronome, bpm: clampBpm(bpm) };
+    setMetronome(nextConfig);
+    if (!audioEngine.getIsPlaying()) {
+      audioEngine.startMetronome(nextConfig);
+      setIsPlaying(true);
+    }
   };
 
   const handleDeleteDrillSideEffect = (drillId: string) => {
     setActiveTimer((prev) => (prev?.drillId === drillId ? null : prev));
   };
 
+  const handleAddSuggestedDrill = useCallback((suggested: SuggestedDrill) => {
+    setDrills((prev) => [
+      ...prev,
+      {
+        ...suggested,
+        id: `drill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      },
+    ]);
+  }, []);
+
+  const handleAddSuggestedRiff = useCallback((suggested: SuggestedRiff) => {
+    const now = new Date().toISOString();
+    setRiffs((prev) => [
+      {
+        ...suggested,
+        id: `riff-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: now,
+        updatedAt: now,
+      },
+      ...prev,
+    ]);
+  }, []);
+
   const handleRestoreBackup = (payload: ParsedBackupPayload) => {
     if (payload.drills) setDrills(payload.drills);
+    if (payload.riffs) setRiffs(payload.riffs);
     if (payload.journals) setJournals(payload.journals);
+    if (payload.journeyStartDate) setJourneyStartDate(payload.journeyStartDate);
     if (payload.metronome) setMetronome(payload.metronome);
   };
 
@@ -387,13 +470,28 @@ export default function App() {
               onChangeDrills={setDrills}
               journals={journals}
               onChangeJournals={setJournals}
+              journeyStartDate={journeyStartDate}
               currentMetronomeBpm={metronome.bpm}
               activeDrillId={activeTimer?.drillId ?? null}
-              onStartDrill={handleStartDrill}
+              activeTimerRunning={Boolean(activeTimer?.running)}
+              onToggleDrill={handleToggleDrill}
               onDeleteDrillSideEffect={handleDeleteDrillSideEffect}
-              onExportBackupJson={() => exportFullBackupJson({ drills, journals, metronome })}
+              onExportBackupJson={() =>
+                exportFullBackupJson({ drills, riffs, journals, journeyStartDate, metronome })
+              }
               onRestoreBackup={handleRestoreBackup}
               onAskTutorWithWeeklySummary={handleAskWeeklySummary}
+            />
+          )}
+
+          {activeNav === 'riffs' && (
+            <RiffLibraryView
+              riffs={riffs}
+              onChangeRiffs={setRiffs}
+              theme={theme}
+              onLoadBpmToMetronome={handleLoadBpmToMetronome}
+              onAddRiffAsDrill={handleAddSuggestedDrill}
+              onAskAi={handleAskAi}
             />
           )}
 
@@ -417,6 +515,8 @@ export default function App() {
           pendingPrompt={pendingAiPrompt}
           onConsumePending={() => setPendingAiPrompt(null)}
           onSaveAnswerToJournal={handleAppendToTodayJournal}
+          onAcceptSuggestedDrill={handleAddSuggestedDrill}
+          onAcceptSuggestedRiff={handleAddSuggestedRiff}
         />
       </div>
 

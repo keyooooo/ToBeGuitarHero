@@ -158,8 +158,16 @@ export async function streamAiReply(params: {
     `学员档案：${settings.playerProfile}`,
     '回答要求：',
     '1. 先用大白话直接解答核心困惑，再给出可立刻在电吉他上照着练的具体步骤（标明弦号、品格、建议 BPM）。',
-    '2. 如果学员发来教材段落或六线谱截图，请先通俗解释它在说什么，再指出最容易弹错的细节。',
+    '2. 如果学员发来教材段落、视频段子描述或六线谱截图，先通俗解释它在说什么、判断现阶段值不值得练，再指出最容易弹错的细节。',
     '3. 保持结构清晰、精炼实用，使用 Markdown 排版。',
+    '4. 【可选结构化提案】仅当你明确推荐某个练习项目加入「每日练习菜单」时，在回复末尾附上标准 JSON 代码块（分类 category 仅限 technique/rhythm/theory/song）：',
+    '```guitar-drill',
+    '{"title":"练习标题","category":"technique","targetMinutes":5,"currentBpm":75,"targetBpm":100,"notes":"简短要点"}',
+    '```',
+    '5. 【可选段子谱提案】仅当学员想把某个具体吉他乐句/段子保存进「段子谱库」时，在回复末尾附上 alphaTex 格式的 JSON 代码块（alphaTex 中每个音符格式为 品格.弦号.时值，如 5.6.8 表示 6弦5品八分音符，小节用 | 分隔，tuningId 可选 standard/drop-d/eb-standard/d-standard/facgce/daeac#e/dadgad）：',
+    '```guitar-riff',
+    '{"title":"段子标题","style":"Midwest Emo","tuningId":"facgce","bpm":112,"alphaTex":"0.6.8 3.5.8 0.4.8 0.3.8 0.2.8 0.1.8 0.2.8 0.3.8 |","notes":"动作提示"}',
+    '```',
   ].join('\n');
 
   const apiMessages: Array<{ role: string; content: unknown }> = [

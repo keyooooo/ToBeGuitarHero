@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Bot, Check, Flame, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { Bot, Check, Flame, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { clampBpm, createEmptyJournal, parseClampedInt } from '../lib/defaults';
 import { buildWeeklyTutorSummary, formatDateKey, type ParsedBackupPayload } from '../lib/storage';
 import type { DailyJournalEntry, PracticeDrill } from '../types';
@@ -11,9 +11,11 @@ interface PracticeDashboardProps {
   onChangeDrills: (next: PracticeDrill[]) => void;
   journals: Record<string, DailyJournalEntry>;
   onChangeJournals: (next: Record<string, DailyJournalEntry>) => void;
+  journeyStartDate: string;
   currentMetronomeBpm: number;
   activeDrillId: string | null;
-  onStartDrill: (drill: PracticeDrill) => void;
+  activeTimerRunning: boolean;
+  onToggleDrill: (drill: PracticeDrill) => void;
   onDeleteDrillSideEffect: (drillId: string) => void;
   onExportBackupJson: () => string;
   onRestoreBackup: (payload: ParsedBackupPayload) => void;
@@ -50,9 +52,11 @@ export function PracticeDashboard({
   onChangeDrills,
   journals,
   onChangeJournals,
+  journeyStartDate,
   currentMetronomeBpm,
   activeDrillId,
-  onStartDrill,
+  activeTimerRunning,
+  onToggleDrill,
   onDeleteDrillSideEffect,
   onExportBackupJson,
   onRestoreBackup,
@@ -102,6 +106,10 @@ export function PracticeDashboard({
   };
 
   const openCreateForm = () => {
+    if (formOpen && editingId === null) {
+      setFormOpen(false);
+      return;
+    }
     setEditingId(null);
     setDraft(EMPTY_DRAFT);
     setFormOpen(true);
@@ -416,16 +424,35 @@ export function PracticeDashboard({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => onStartDrill(drill)}
+                          onClick={() => onToggleDrill(drill)}
                           className="btn-tactile flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium cursor-pointer"
                           style={{
-                            backgroundColor: isActive ? 'var(--accent)' : 'var(--bg-elevated)',
+                            backgroundColor: isActive && activeTimerRunning ? 'var(--accent)' : 'var(--bg-elevated)',
                             borderColor: isActive ? 'var(--accent)' : 'var(--border-strong)',
-                            color: isActive ? 'var(--accent-ink)' : 'var(--text-primary)',
+                            color:
+                              isActive && activeTimerRunning
+                                ? 'var(--accent-ink)'
+                                : isActive
+                                  ? 'var(--accent)'
+                                  : 'var(--text-primary)',
                           }}
                         >
-                          <Play className="h-3 w-3" />
-                          <span>{isActive ? '练习中' : '载入开练'}</span>
+                          {isActive && activeTimerRunning ? (
+                            <>
+                              <Pause className="h-3 w-3" />
+                              <span>暂停</span>
+                            </>
+                          ) : isActive ? (
+                            <>
+                              <Play className="h-3 w-3" />
+                              <span>继续练习</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3 w-3" />
+                              <span>载入开练</span>
+                            </>
+                          )}
                         </button>
                         <button
                           type="button"
@@ -453,6 +480,7 @@ export function PracticeDashboard({
         <section className="flex flex-col gap-5 lg:col-span-6">
           <PracticeHeatmap
             journals={journals}
+            journeyStartDate={journeyStartDate}
             selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
           />

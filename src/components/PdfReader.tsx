@@ -173,6 +173,11 @@ export function PdfReader({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         return;
       }
+      if (e.key === 'Escape' && cropMode) {
+        setCropMode(false);
+        setCropRect(null);
+        return;
+      }
       if (e.key === 'ArrowRight') {
         setPageNum((p) => Math.min(pdfDoc.numPages, p + 1));
       } else if (e.key === 'ArrowLeft') {
@@ -181,7 +186,7 @@ export function PdfReader({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pdfDoc.numPages, modalOpen]);
+  }, [pdfDoc.numPages, modalOpen, cropMode]);
 
   // Window-bound crop dragging so releasing outside PDF page never leaves a stuck rectangle
   useEffect(() => {

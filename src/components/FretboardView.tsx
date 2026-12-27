@@ -161,11 +161,20 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
           className="h-8 rounded-md border px-2.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
           style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
         >
-          {TUNING_PRESETS.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
+          <optgroup label="常规与降弦">
+            {TUNING_PRESETS.filter((t) => t.group === 'standard').map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="中西部情绪摇滚 (Midwest Emo)">
+            {TUNING_PRESETS.filter((t) => t.group === 'midwest-emo').map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </optgroup>
         </select>
 
         {/* Fret span 15 / 24 + Note vs Interval Toggle */}
@@ -226,6 +235,40 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Midwest Emo Quick Presets */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-medium text-[var(--text-muted)]">风格快捷调弦：</span>
+        {[
+          { label: 'FACGCE · F 利底亚 (Midwest Emo)', tuning: 'facgce', root: 5, scale: 'lydian' },
+          { label: 'FACGCE · C 大调 (Twinkle)', tuning: 'facgce', root: 0, scale: 'major' },
+          { label: 'DAEAC#E · A 大调 (Midwest Emo)', tuning: 'daeac#e', root: 9, scale: 'major' },
+          { label: 'DADGAD · D 大九 / 开放挂四', tuning: 'dadgad', root: 2, scale: 'maj9' },
+          { label: '标准调弦 · A 小调五声', tuning: 'standard', root: 9, scale: 'minor-pentatonic' },
+        ].map((preset) => {
+          const active =
+            tuningId === preset.tuning && rootIndex === preset.root && scaleId === preset.scale;
+          return (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setTuningId(preset.tuning);
+                setRootIndex(preset.root);
+                setScaleId(preset.scale);
+              }}
+              className="btn-tactile rounded-md border px-2.5 py-1 font-medium cursor-pointer"
+              style={{
+                backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-panel)',
+                borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
+                color: active ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Fretboard Canvas */}
@@ -383,6 +426,12 @@ export function FretboardView({ onAskAi }: FretboardViewProps) {
               </span>
             </div>
             <p className="text-[var(--text-muted)]">{scale.hint}</p>
+            {tuning.emoTip && (
+              <p className="mt-1 text-[var(--text-secondary)]">
+                <span className="font-medium text-[var(--accent)]">调弦提示：</span>
+                {tuning.emoTip}
+              </p>
+            )}
           </div>
 
           {lastPlucked && (

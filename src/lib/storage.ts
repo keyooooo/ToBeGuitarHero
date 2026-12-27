@@ -3,6 +3,7 @@ import type {
   DailyJournalEntry,
   DrillCompletion,
   DrumPattern,
+  GuitarRiff,
   MetronomeConfig,
   PracticeDrill,
   Subdivision,
@@ -14,16 +15,20 @@ import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_DRILLS,
   DEFAULT_METRONOME,
+  DEFAULT_RIFFS,
   sanitizeHttpUrl,
 } from './defaults';
+import { TUNING_PRESETS } from './musicTheory';
 
-export { DEFAULT_AI_SETTINGS, DEFAULT_DRILLS, DEFAULT_METRONOME };
+export { DEFAULT_AI_SETTINGS, DEFAULT_DRILLS, DEFAULT_METRONOME, DEFAULT_RIFFS };
 
 const KEYS = {
   theme: 'tbgh:theme',
   metronome: 'tbgh:metronome',
   drills: 'tbgh:drills',
+  riffs: 'tbgh:riffs',
   journals: 'tbgh:journals',
+  journeyStart: 'tbgh:journey-start',
   aiSettings: 'tbgh:ai-settings',
 };
 
@@ -33,6 +38,7 @@ const VALID_CATEGORIES = new Set<PracticeDrill['category']>(['technique', 'rhyth
 const VALID_TIME_SIGS = new Set<TimeSignature>(['4/4', '3/4', '6/8']);
 const VALID_PATTERNS = new Set<DrumPattern>(['click', 'rock', 'funk', 'blues']);
 const VALID_SUBDIVISIONS = new Set<Subdivision>([1, 2, 3, 4]);
+const VALID_TUNING_IDS = new Set(TUNING_PRESETS.map((t) => t.id));
 
 type StorageErrorListener = (message: string) => void;
 const errorListeners = new Set<StorageErrorListener>();
@@ -77,6 +83,19 @@ export function loadTheme(): ThemeMode {
 
 export function saveTheme(theme: ThemeMode): boolean {
   return safeSetItem(KEYS.theme, theme);
+}
+
+export function loadJourneyStartDate(): string {
+  const raw = safeGetItem(KEYS.journeyStart);
+  if (raw && DATE_KEY_RE.test(raw)) return raw;
+  const today = formatDateKey();
+  safeSetItem(KEYS.journeyStart, today);
+  return today;
+}
+
+export function saveJourneyStartDate(dateKey: string): boolean {
+  if (!DATE_KEY_RE.test(dateKey)) return false;
+  return safeSetItem(KEYS.journeyStart, dateKey);
 }
 
 export function normalizeMetronomeConfig(raw: unknown): MetronomeConfig {
@@ -149,6 +168,35 @@ export function normalizeDrills(raw: unknown): PracticeDrill[] | null {
   return result;
 }
 
+export function normalizeRiffs(raw: unknown): GuitarRiff[] | null {
+  if (!Array.isArray(raw)) return null;
+  const now = new Date().toISOString();
+  const result: GuitarRiff[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.title !== 'string' || !obj.title.trim()) continue;
+    if (typeof obj.alphaTex !== 'string' || !obj.alphaTex.trim()) continue;
+    const tuningId =
+      typeof obj.tuningId === 'string' && VALID_TUNING_IDS.has(obj.tuningId)
+        ? obj.tuningId
+        : 'standard';
+    result.push({
+      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `riff-import-${i}`,
+      title: obj.title.trim(),
+      style: typeof obj.style === 'string' && obj.style.trim() ? obj.style.trim() : '综合',
+      tuningId,
+      bpm: typeof obj.bpm === 'number' ? clampBpm(obj.bpm) : 90,
+      alphaTex: obj.alphaTex.trim(),
+      notes: typeof obj.notes === 'string' && obj.notes.trim() ? obj.notes.trim() : undefined,
+      createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : now,
+      updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : now,
+    });
+  }
+  return result;
+}
+
 export function normalizeJournals(raw: unknown): Record<string, DailyJournalEntry> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out: Record<string, DailyJournalEntry> = {};
@@ -216,7 +264,6 @@ export function saveMetronome(config: MetronomeConfig): boolean {
 
 export function loadDrills(): PracticeDrill[] {
   const raw = safeGetItem(KEYS.drills);
-  // Only populate starter drills on first launch (key absent); preserve explicit empty list []
   if (raw === null) return DEFAULT_DRILLS;
   try {
     const normalized = normalizeDrills(JSON.parse(raw));
@@ -228,6 +275,21 @@ export function loadDrills(): PracticeDrill[] {
 
 export function saveDrills(drills: PracticeDrill[]): boolean {
   return safeSetItem(KEYS.drills, JSON.stringify(drills));
+}
+
+export function loadRiffs(): GuitarRiff[] {
+  const raw = safeGetItem(KEYS.riffs);
+  if (raw === null) return DEFAULT_RIFFS;
+  try {
+    const normalized = normalizeRiffs(JSON.parse(raw));
+    return normalized ?? DEFAULT_RIFFS;
+  } catch {
+    return DEFAULT_RIFFS;
+  }
+}
+
+export function saveRiffs(riffs: GuitarRiff[]): boolean {
+  return safeSetItem(KEYS.riffs, JSON.stringify(riffs));
 }
 
 export function loadJournals(): Record<string, DailyJournalEntry> {
@@ -261,7 +323,9 @@ export function saveAiSettings(settings: AiSettings): boolean {
 
 export interface ParsedBackupPayload {
   drills?: PracticeDrill[];
+  riffs?: GuitarRiff[];
   journals?: Record<string, DailyJournalEntry>;
+  journeyStartDate?: string;
   metronome?: MetronomeConfig;
 }
 
@@ -294,12 +358,24 @@ export function parseAndValidateBackupJson(rawText: string): {
     data.drills = drills;
   }
 
+  if ('riffs' in obj) {
+    const riffs = normalizeRiffs(obj.riffs);
+    if (!riffs) {
+      return { ok: false, error: '导入失败：riffs 字段格式无效。' };
+    }
+    data.riffs = riffs;
+  }
+
   if ('journals' in obj) {
     const journals = normalizeJournals(obj.journals);
     if (!journals) {
       return { ok: false, error: '导入失败：journals 字段格式无效（必须为日期映射对象）。' };
     }
     data.journals = journals;
+  }
+
+  if ('journeyStartDate' in obj && typeof obj.journeyStartDate === 'string' && DATE_KEY_RE.test(obj.journeyStartDate)) {
+    data.journeyStartDate = obj.journeyStartDate;
   }
 
   if ('metronome' in obj) {
@@ -309,7 +385,7 @@ export function parseAndValidateBackupJson(rawText: string): {
     data.metronome = normalizeMetronomeConfig(obj.metronome);
   }
 
-  if (!data.drills && !data.journals && !data.metronome) {
+  if (!data.drills && !data.riffs && !data.journals && !data.metronome) {
     return { ok: false, error: '导入失败：文件中未包含可识别的练琴备份数据。' };
   }
 
@@ -365,14 +441,18 @@ export function buildWeeklyTutorSummary(
 
 export function exportFullBackupJson(liveData?: {
   drills?: PracticeDrill[];
+  riffs?: GuitarRiff[];
   journals?: Record<string, DailyJournalEntry>;
+  journeyStartDate?: string;
   metronome?: MetronomeConfig;
 }): string {
   return JSON.stringify(
     {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
+      journeyStartDate: liveData?.journeyStartDate ?? loadJourneyStartDate(),
       drills: liveData?.drills ?? loadDrills(),
+      riffs: liveData?.riffs ?? loadRiffs(),
       journals: liveData?.journals ?? loadJournals(),
       metronome: liveData?.metronome ?? loadMetronome(),
     },

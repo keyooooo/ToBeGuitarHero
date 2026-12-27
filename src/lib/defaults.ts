@@ -1,6 +1,7 @@
 import type {
   AiSettings,
   DailyJournalEntry,
+  GuitarRiff,
   MetronomeConfig,
   PracticeDrill,
   TimeSignature,
@@ -10,8 +11,8 @@ export const BPM_MIN = 40;
 export const BPM_MAX = 240;
 
 export const DEFAULT_KIMI_BASE_URL = 'https://api.moonshot.cn/v1';
-export const DEFAULT_KIMI_MODEL = 'kimi-k2-turbo-preview';
-export const DEFAULT_KIMI_VISION_MODEL = 'moonshot-v1-8k-vision-preview';
+export const DEFAULT_KIMI_MODEL = 'kimi-k2.6';
+export const DEFAULT_KIMI_VISION_MODEL = 'kimi-k3.1-pro';
 
 export const DEFAULT_DRILLS: PracticeDrill[] = [
   {
@@ -49,6 +50,31 @@ export const DEFAULT_DRILLS: PracticeDrill[] = [
     currentBpm: 68,
     targetBpm: 100,
     notes: '先在 70% 速度弹稳 4 遍无失误，再每次 +4 BPM。',
+  },
+];
+
+export const DEFAULT_RIFFS: GuitarRiff[] = [
+  {
+    id: 'riff-am-pentatonic',
+    title: 'A 小调五声音阶第 1 把位上行',
+    style: '基本功 / 摇滚',
+    tuningId: 'standard',
+    bpm: 78,
+    alphaTex: '5.6.8 8.6.8 5.5.8 7.5.8 5.4.8 7.4.8 5.3.8 7.3.8 | 5.2.8 8.2.8 5.1.8 8.1.8 5.1.2 |',
+    notes: '严格下上交替拨弦，切换双谱对照可以顺手熟悉高音谱表音位。',
+    createdAt: '2026-12-27T00:00:00.000Z',
+    updatedAt: '2026-12-27T00:00:00.000Z',
+  },
+  {
+    id: 'riff-midwest-twinkle',
+    title: 'FACGCE 情绪摇滚空弦分解 (Fmaj9 → Am7)',
+    style: 'Midwest Emo',
+    tuningId: 'facgce',
+    bpm: 112,
+    alphaTex: '0.6.8 3.5.8 0.4.8 0.3.8 0.2.8 0.1.8 0.2.8 0.3.8 | 4.6.8 3.5.8 0.4.8 0.3.8 2.2.8 0.1.8 0.2.8 0.3.8 |',
+    notes: '保持清音音色与轻度混响，让高音 C/E 空弦自然延音叠加。',
+    createdAt: '2026-12-27T00:00:00.000Z',
+    updatedAt: '2026-12-27T00:00:00.000Z',
   },
 ];
 

@@ -16,9 +16,11 @@ import {
   DEFAULT_DRILLS,
   DEFAULT_METRONOME,
   DEFAULT_RIFFS,
+  isValidDateKey,
+  normalizeDrillPayload,
+  normalizeRiffPayload,
   sanitizeHttpUrl,
 } from './defaults';
-import { TUNING_PRESETS } from './musicTheory';
 
 export { DEFAULT_AI_SETTINGS, DEFAULT_DRILLS, DEFAULT_METRONOME, DEFAULT_RIFFS };
 
@@ -32,13 +34,10 @@ const KEYS = {
   aiSettings: 'tbgh:ai-settings',
 };
 
-const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const VALID_CATEGORIES = new Set<PracticeDrill['category']>(['technique', 'rhythm', 'theory', 'song']);
 const VALID_TIME_SIGS = new Set<TimeSignature>(['4/4', '3/4', '6/8']);
 const VALID_PATTERNS = new Set<DrumPattern>(['click', 'rock', 'funk', 'blues']);
 const VALID_SUBDIVISIONS = new Set<Subdivision>([1, 2, 3, 4]);
-const VALID_TUNING_IDS = new Set(TUNING_PRESETS.map((t) => t.id));
 
 type StorageErrorListener = (message: string) => void;
 const errorListeners = new Set<StorageErrorListener>();
@@ -70,6 +69,21 @@ function safeSetItem(key: string, value: string): boolean {
   }
 }
 
+function ensureUniqueId(rawId: unknown, prefix: string, index: number, seen: Set<string>): string {
+  const base = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : `${prefix}-${index}`;
+  if (!seen.has(base)) {
+    seen.add(base);
+    return base;
+  }
+  let suffix = 2;
+  while (seen.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+  const unique = `${base}-${suffix}`;
+  seen.add(unique);
+  return unique;
+}
+
 export function formatDateKey(date = new Date()): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -87,14 +101,14 @@ export function saveTheme(theme: ThemeMode): boolean {
 
 export function loadJourneyStartDate(): string {
   const raw = safeGetItem(KEYS.journeyStart);
-  if (raw && DATE_KEY_RE.test(raw)) return raw;
+  if (raw && isValidDateKey(raw)) return raw;
   const today = formatDateKey();
   safeSetItem(KEYS.journeyStart, today);
   return today;
 }
 
 export function saveJourneyStartDate(dateKey: string): boolean {
-  if (!DATE_KEY_RE.test(dateKey)) return false;
+  if (!isValidDateKey(dateKey)) return false;
   return safeSetItem(KEYS.journeyStart, dateKey);
 }
 
@@ -143,26 +157,16 @@ export function normalizeMetronomeConfig(raw: unknown): MetronomeConfig {
 
 export function normalizeDrills(raw: unknown): PracticeDrill[] | null {
   if (!Array.isArray(raw)) return null;
+  const seenIds = new Set<string>();
   const result: PracticeDrill[] = [];
   for (let i = 0; i < raw.length; i++) {
     const item = raw[i];
-    if (!item || typeof item !== 'object') continue;
+    const normalized = normalizeDrillPayload(item);
+    if (!normalized) continue;
     const obj = item as Record<string, unknown>;
-    if (typeof obj.title !== 'string' || !obj.title.trim()) continue;
-    const category = VALID_CATEGORIES.has(obj.category as PracticeDrill['category'])
-      ? (obj.category as PracticeDrill['category'])
-      : 'technique';
     result.push({
-      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `drill-import-${i}`,
-      title: obj.title.trim(),
-      category,
-      targetMinutes:
-        typeof obj.targetMinutes === 'number' && Number.isFinite(obj.targetMinutes)
-          ? Math.max(1, Math.min(180, Math.round(obj.targetMinutes)))
-          : 5,
-      currentBpm: typeof obj.currentBpm === 'number' ? clampBpm(obj.currentBpm) : 75,
-      targetBpm: typeof obj.targetBpm === 'number' ? clampBpm(obj.targetBpm) : 100,
-      notes: typeof obj.notes === 'string' && obj.notes.trim() ? obj.notes.trim() : undefined,
+      id: ensureUniqueId(obj.id, 'drill-import', i, seenIds),
+      ...normalized,
     });
   }
   return result;
@@ -171,25 +175,16 @@ export function normalizeDrills(raw: unknown): PracticeDrill[] | null {
 export function normalizeRiffs(raw: unknown): GuitarRiff[] | null {
   if (!Array.isArray(raw)) return null;
   const now = new Date().toISOString();
+  const seenIds = new Set<string>();
   const result: GuitarRiff[] = [];
   for (let i = 0; i < raw.length; i++) {
     const item = raw[i];
-    if (!item || typeof item !== 'object') continue;
+    const normalized = normalizeRiffPayload(item);
+    if (!normalized) continue;
     const obj = item as Record<string, unknown>;
-    if (typeof obj.title !== 'string' || !obj.title.trim()) continue;
-    if (typeof obj.alphaTex !== 'string' || !obj.alphaTex.trim()) continue;
-    const tuningId =
-      typeof obj.tuningId === 'string' && VALID_TUNING_IDS.has(obj.tuningId)
-        ? obj.tuningId
-        : 'standard';
     result.push({
-      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `riff-import-${i}`,
-      title: obj.title.trim(),
-      style: typeof obj.style === 'string' && obj.style.trim() ? obj.style.trim() : '综合',
-      tuningId,
-      bpm: typeof obj.bpm === 'number' ? clampBpm(obj.bpm) : 90,
-      alphaTex: obj.alphaTex.trim(),
-      notes: typeof obj.notes === 'string' && obj.notes.trim() ? obj.notes.trim() : undefined,
+      id: ensureUniqueId(obj.id, 'riff-import', i, seenIds),
+      ...normalized,
       createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : now,
       updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : now,
     });
@@ -203,7 +198,7 @@ export function normalizeJournals(raw: unknown): Record<string, DailyJournalEntr
   const entries = Object.entries(raw as Record<string, unknown>);
 
   for (const [key, val] of entries) {
-    if (FORBIDDEN_KEYS.has(key) || !DATE_KEY_RE.test(key)) continue;
+    if (FORBIDDEN_KEYS.has(key) || !isValidDateKey(key)) continue;
     if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
     const obj = val as Record<string, unknown>;
 
@@ -374,7 +369,7 @@ export function parseAndValidateBackupJson(rawText: string): {
     data.journals = journals;
   }
 
-  if ('journeyStartDate' in obj && typeof obj.journeyStartDate === 'string' && DATE_KEY_RE.test(obj.journeyStartDate)) {
+  if ('journeyStartDate' in obj && typeof obj.journeyStartDate === 'string' && isValidDateKey(obj.journeyStartDate)) {
     data.journeyStartDate = obj.journeyStartDate;
   }
 

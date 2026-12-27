@@ -1,24 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   Bot,
-  CalendarPlus,
   Check,
   Copy,
   Image as ImageIcon,
-  Music2,
-  NotebookPen,
   Send,
   Settings,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import { parseAiProposals, type SuggestedDrill, type SuggestedRiff } from '../lib/aiActions';
+import type { SuggestedDrill, SuggestedRiff } from '../lib/aiActions';
 import { buildCopyablePrompt, streamAiReply, type AiProxyStatus } from '../lib/aiClient';
-import { TUNING_PRESETS } from '../lib/musicTheory';
 import type { AiAttachment, AiMessage, AiSettings } from '../types';
+import { AiMessageItem } from './AiMessageItem';
 
 interface AiTutorDrawerProps {
   open: boolean;
@@ -36,7 +32,7 @@ interface AiTutorDrawerProps {
 const STARTER_PROMPTS = [
   '一年半没弹电吉他，帮我排一份每天 20 分钟的恢复手感计划',
   '用大白话讲讲什么是 A 小调五声音阶，为什么摇滚这么常用？',
-  '右手交替拨弦和闷音（Palm Mute）总碰到邻弦怎么改？',
+  '给我写一段 FACGCE 中西部情绪摇滚入门分解段子，并帮我存成谱子',
 ];
 
 function isLoopbackUrl(raw: string): boolean {
@@ -88,12 +84,18 @@ export function AiTutorDrawer({
     onConsumePending();
   }, [pendingPrompt, onConsumePending]);
 
-  // Smart sticky-bottom scroll: only follow streaming tokens if user hasn't scrolled up
   useEffect(() => {
     const el = feedRef.current;
     if (!el || !isPinnedToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [messages, streaming]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const handleFeedScroll = () => {
     const el = feedRef.current;
@@ -119,14 +121,6 @@ export function AiTutorDrawer({
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
 
-  // Abort active stream if component unmounts
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-      abortRef.current = null;
-    };
-  }, []);
-
   const handleStop = () => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -139,6 +133,8 @@ export function AiTutorDrawer({
     abortRef.current = null;
     setStreaming(false);
     setErrorMsg(null);
+    setAcceptedKeys({});
+    setSavedId(null);
     setMessages([]);
   };
 
@@ -201,8 +197,7 @@ export function AiTutorDrawer({
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        const msg = err instanceof Error ? err.message : '请求 AI 失败';
-        setErrorMsg(msg);
+        setErrorMsg(err instanceof Error ? err.message : '请求 AI 失败');
       }
       setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.content.trim().length > 0));
     } finally {
@@ -228,12 +223,30 @@ export function AiTutorDrawer({
     }
   };
 
-  const handleSaveReply = (msg: AiMessage) => {
-    const excerpt = `### AI 私教笔记\n${msg.content.trim()}`;
-    onSaveAnswerToJournal(excerpt);
-    setSavedId(msg.id);
-    window.setTimeout(() => setSavedId((curr) => (curr === msg.id ? null : curr)), 1800);
-  };
+  const handleSaveReply = useCallback(
+    (msgId: string, cleanContent: string) => {
+      onSaveAnswerToJournal(`### AI 私教笔记\n${cleanContent}`);
+      setSavedId(msgId);
+      window.setTimeout(() => setSavedId((curr) => (curr === msgId ? null : curr)), 1800);
+    },
+    [onSaveAnswerToJournal],
+  );
+
+  const handleAcceptDrill = useCallback(
+    (key: string, drill: SuggestedDrill) => {
+      onAcceptSuggestedDrill(drill);
+      setAcceptedKeys((prev) => ({ ...prev, [key]: true }));
+    },
+    [onAcceptSuggestedDrill],
+  );
+
+  const handleAcceptRiff = useCallback(
+    (key: string, riff: SuggestedRiff) => {
+      onAcceptSuggestedRiff(riff);
+      setAcceptedKeys((prev) => ({ ...prev, [key]: true }));
+    },
+    [onAcceptSuggestedRiff],
+  );
 
   return (
     <aside
@@ -311,263 +324,82 @@ export function AiTutorDrawer({
           onWheel={handleFeedWheel}
           className="flex-1 space-y-4 overflow-y-auto px-4 py-4"
         >
-        {proxyMissing && (
-          <div
-            className="rounded-lg border px-3 py-2 text-xs text-[var(--text-secondary)]"
-            style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }}
-          >
-            当前为纯静态页面，本地代理不可用。请使用 <code>npm run dev</code> 启动，或先用下方「复制提问（免 Key）」。
-          </div>
-        )}
-
-        {messages.length === 0 ? (
-          <div className="space-y-4">
+          {proxyMissing && (
             <div
-              className="rounded-lg border p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]"
-              style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+              className="rounded-lg border px-3 py-2 text-xs text-[var(--text-secondary)]"
+              style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }}
             >
-              <p className="font-medium text-[var(--text-primary)]">随时把这里当成你的一对一电吉他陪练。</p>
-              <p className="mt-1.5">
-                你可以直接问乐理和手法，也可以在<strong>教材书架</strong>里划选文字或框选六线谱截图发过来，或者从<strong>今日练琴</strong>导入近 7 天记录让私教点评。
-              </p>
-              {!hasApiReady && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="btn-tactile mt-2.5 rounded border px-2.5 py-1 font-semibold cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--accent-soft)',
-                    borderColor: 'var(--accent-border)',
-                    color: 'var(--accent)',
-                  }}
-                >
-                  去配置你的 Kimi API Key
-                </button>
-              )}
+              当前为纯静态页面，本地代理不可用。请使用 <code>npm run dev</code> 启动，或先用下方「复制提问（免 Key）」。
             </div>
+          )}
 
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-[var(--text-muted)]">可以直接这样问：</div>
-              {STARTER_PROMPTS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => setInput(q)}
-                  className="btn-tactile block w-full rounded-lg border px-3 py-2 text-left text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          messages.map((msg) => {
-            const isUser = msg.role === 'user';
-            return (
-              <div key={msg.id} className={isUser ? 'flex justify-end' : 'flex flex-col gap-1.5'}>
-                <div
-                  className={`rounded-xl border px-3.5 py-2.5 ${isUser ? 'max-w-[90%]' : 'w-full'}`}
-                  style={{
-                    backgroundColor: isUser ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                    borderColor: isUser ? 'var(--accent-border)' : 'var(--border-subtle)',
-                  }}
-                >
-                  {msg.attachments && msg.attachments.length > 0 && (
-                    <div className="mb-2 space-y-1.5">
-                      {msg.attachments.map((att) =>
-                        att.type === 'image' ? (
-                          <div
-                            key={att.id}
-                            className="overflow-hidden rounded-md border"
-                            style={{ borderColor: 'var(--border-subtle)' }}
-                          >
-                            <img src={att.content} alt={att.label} className="max-h-44 w-full bg-white object-contain" />
-                            <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">{att.label}</div>
-                          </div>
-                        ) : (
-                          <div
-                            key={att.id}
-                            className="rounded-md border px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)]"
-                            style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
-                          >
-                            <div className="font-medium text-[var(--text-primary)]">{att.label}</div>
-                            <div className="mt-0.5 line-clamp-3">{att.content}</div>
-                          </div>
-                        ),
-                      )}
-                    </div>
-                  )}
-
-                  {isUser ? (
-                    <p className="whitespace-pre-wrap text-sm text-[var(--text-primary)]">{msg.content}</p>
-                  ) : (() => {
-                    const parsed = parseAiProposals(msg.content);
-                    return (
-                      <div className="space-y-2.5">
-                        {msg.reasoning && (
-                          <details
-                            className="rounded-md border px-2.5 py-1.5 text-xs text-[var(--text-muted)]"
-                            style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
-                          >
-                            <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)]">
-                              {msg.content ? '查看私教思考过程' : '私教正在深度思考…'}
-                            </summary>
-                            <p className="mt-1.5 whitespace-pre-wrap leading-relaxed">{msg.reasoning}</p>
-                          </details>
-                        )}
-                        <div className="studio-prose">
-                          {parsed.cleanMarkdown ? (
-                            <ReactMarkdown>{parsed.cleanMarkdown}</ReactMarkdown>
-                          ) : !msg.reasoning && parsed.drills.length === 0 && parsed.riffs.length === 0 ? (
-                            <span className="text-xs text-[var(--text-muted)]">私教思考中…</span>
-                          ) : null}
-                        </div>
-
-                        {parsed.drills.map((drill, dIdx) => {
-                          const key = `${msg.id}-drill-${dIdx}`;
-                          const accepted = Boolean(acceptedKeys[key]);
-                          return (
-                            <div
-                              key={key}
-                              className="rounded-lg border p-2.5 text-xs"
-                              style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-strong)' }}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <div className="font-semibold text-[var(--text-primary)]">{drill.title}</div>
-                                  <div className="mono-num mt-0.5 text-[11px] text-[var(--text-muted)]">
-                                    {drill.currentBpm} → {drill.targetBpm} BPM · {drill.targetMinutes} 分钟
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={accepted}
-                                  onClick={() => {
-                                    onAcceptSuggestedDrill(drill);
-                                    setAcceptedKeys((prev) => ({ ...prev, [key]: true }));
-                                  }}
-                                  className="btn-tactile flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer disabled:cursor-default"
-                                  style={{
-                                    backgroundColor: accepted ? 'var(--ok-soft)' : 'var(--accent)',
-                                    borderColor: accepted ? 'var(--ok-border)' : 'var(--accent)',
-                                    color: accepted ? 'var(--ok)' : 'var(--accent-ink)',
-                                  }}
-                                >
-                                  {accepted ? (
-                                    <>
-                                      <Check className="h-3 w-3" />
-                                      <span>已加入菜单</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <CalendarPlus className="h-3 w-3" />
-                                      <span>加入每日练习</span>
-                                    </>
-                                  )}
-                                </button>
-                              </div>
-                              {drill.notes && (
-                                <p className="mt-1.5 text-[11px] text-[var(--text-secondary)]">{drill.notes}</p>
-                              )}
-                            </div>
-                          );
-                        })}
-
-                        {parsed.riffs.map((riff, rIdx) => {
-                          const key = `${msg.id}-riff-${rIdx}`;
-                          const accepted = Boolean(acceptedKeys[key]);
-                          const tuningName =
-                            TUNING_PRESETS.find((t) => t.id === riff.tuningId)?.shortLabel ?? 'E A D G B e';
-                          return (
-                            <div
-                              key={key}
-                              className="rounded-lg border p-2.5 text-xs"
-                              style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--accent-border)' }}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <div className="font-semibold text-[var(--text-primary)]">{riff.title}</div>
-                                  <div className="mono-num mt-0.5 text-[11px] text-[var(--text-muted)]">
-                                    {riff.style} · {tuningName} · {riff.bpm} BPM
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={accepted}
-                                  onClick={() => {
-                                    onAcceptSuggestedRiff(riff);
-                                    setAcceptedKeys((prev) => ({ ...prev, [key]: true }));
-                                  }}
-                                  className="btn-tactile flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer disabled:cursor-default"
-                                  style={{
-                                    backgroundColor: accepted ? 'var(--ok-soft)' : 'var(--accent-soft)',
-                                    borderColor: accepted ? 'var(--ok-border)' : 'var(--accent-border)',
-                                    color: accepted ? 'var(--ok)' : 'var(--accent)',
-                                  }}
-                                >
-                                  {accepted ? (
-                                    <>
-                                      <Check className="h-3 w-3" />
-                                      <span>已存段子谱库</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Music2 className="h-3 w-3" />
-                                      <span>存为段子谱</span>
-                                    </>
-                                  )}
-                                </button>
-                              </div>
-                              {riff.notes && (
-                                <p className="mt-1.5 text-[11px] text-[var(--text-secondary)]">{riff.notes}</p>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                {!isUser && msg.content.trim() && (
-                  <div className="flex items-center gap-2 pl-1">
-                    <button
-                      type="button"
-                      onClick={() => handleSaveReply(msg)}
-                      className="btn-tactile flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      {savedId === msg.id ? (
-                        <>
-                          <Check className="h-3 w-3 text-[var(--ok)]" />
-                          <span className="text-[var(--ok)]">已存入今日日报</span>
-                        </>
-                      ) : (
-                        <>
-                          <NotebookPen className="h-3 w-3" />
-                          <span>存入今日日报</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+          {messages.length === 0 ? (
+            <div className="space-y-4">
+              <div
+                className="rounded-lg border p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]"
+                style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+              >
+                <p className="font-medium text-[var(--text-primary)]">随时把这里当成你的一对一电吉他陪练。</p>
+                <p className="mt-1.5">
+                  可以把视频里的段子、教材划词或六线谱截图发过来，让私教帮你决定值不值得练，并一键加入「每日练习菜单」或存进「段子谱库」。
+                </p>
+                {!hasApiReady && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="btn-tactile mt-2.5 rounded border px-2.5 py-1 font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    去配置你的 Kimi API Key
+                  </button>
                 )}
               </div>
-            );
-          })
-        )}
 
-        {errorMsg && (
-          <div
-            className="rounded-lg border px-3 py-2 text-xs"
-            style={{
-              backgroundColor: 'var(--danger-soft)',
-              borderColor: 'var(--danger-border)',
-              color: 'var(--danger)',
-            }}
-          >
-            {errorMsg}
-          </div>
-        )}
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-[var(--text-muted)]">可以直接这样问：</div>
+                {STARTER_PROMPTS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => setInput(q)}
+                    className="btn-tactile block w-full rounded-lg border px-3 py-2 text-left text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((msg) => (
+              <AiMessageItem
+                key={msg.id}
+                msg={msg}
+                saved={savedId === msg.id}
+                acceptedKeys={acceptedKeys}
+                onSaveReply={handleSaveReply}
+                onAcceptDrill={handleAcceptDrill}
+                onAcceptRiff={handleAcceptRiff}
+              />
+            ))
+          )}
+
+          {errorMsg && (
+            <div
+              className="rounded-lg border px-3 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--danger-soft)',
+                borderColor: 'var(--danger-border)',
+                color: 'var(--danger)',
+              }}
+            >
+              {errorMsg}
+            </div>
+          )}
         </div>
 
         {showScrollBottom && messages.length > 0 && (

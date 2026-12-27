@@ -6,9 +6,20 @@ import type {
   PracticeDrill,
   TimeSignature,
 } from '../types';
+import { TUNING_PRESETS } from './musicTheory';
 
 export const BPM_MIN = 40;
 export const BPM_MAX = 240;
+export const MAX_DRILL_MINUTES = 180;
+
+export const VALID_DRILL_CATEGORIES = new Set<PracticeDrill['category']>([
+  'technique',
+  'rhythm',
+  'theory',
+  'song',
+]);
+
+export const VALID_TUNING_IDS = new Set(TUNING_PRESETS.map((t) => t.id));
 
 export const DEFAULT_KIMI_BASE_URL = 'https://api.moonshot.cn/v1';
 export const DEFAULT_KIMI_MODEL = 'kimi-k2.6';
@@ -160,6 +171,21 @@ export function parseClampedInt(raw: string, min: number, max: number, fallback:
   return Math.max(min, Math.min(max, Math.round(num)));
 }
 
+const DATE_KEY_FORMAT_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Validates both YYYY-MM-DD syntax and real calendar date existence (rejects 2026-99-99 / 2026-02-30). */
+export function isValidDateKey(raw: string): boolean {
+  if (!DATE_KEY_FORMAT_RE.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  if (y < 1970 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return (
+    check.getUTCFullYear() === y &&
+    check.getUTCMonth() === m - 1 &&
+    check.getUTCDate() === d
+  );
+}
+
 export function sanitizeHttpUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -180,5 +206,52 @@ export function createEmptyJournal(date: string): DailyJournalEntry {
     markdown: '',
     tabLinks: [],
     updatedAt: new Date().toISOString(),
+  };
+}
+
+/** SSOT normalization for a practice drill (shared by storage backup import and AI proposals). */
+export function normalizeDrillPayload(raw: unknown): Omit<PracticeDrill, 'id'> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.title !== 'string' || !obj.title.trim()) return null;
+  const category = VALID_DRILL_CATEGORIES.has(obj.category as PracticeDrill['category'])
+    ? (obj.category as PracticeDrill['category'])
+    : 'technique';
+  const currentBpm = typeof obj.currentBpm === 'number' ? clampBpm(obj.currentBpm) : 76;
+  const targetBpm =
+    typeof obj.targetBpm === 'number' ? clampBpm(obj.targetBpm) : Math.min(BPM_MAX, currentBpm + 20);
+  const targetMinutes =
+    typeof obj.targetMinutes === 'number' && Number.isFinite(obj.targetMinutes)
+      ? Math.max(1, Math.min(MAX_DRILL_MINUTES, Math.round(obj.targetMinutes)))
+      : 5;
+  return {
+    title: obj.title.trim(),
+    category,
+    targetMinutes,
+    currentBpm,
+    targetBpm,
+    notes: typeof obj.notes === 'string' && obj.notes.trim() ? obj.notes.trim() : undefined,
+  };
+}
+
+/** SSOT normalization for a guitar riff (shared by storage backup import and AI proposals). */
+export function normalizeRiffPayload(
+  raw: unknown,
+): Omit<GuitarRiff, 'id' | 'createdAt' | 'updatedAt'> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.title !== 'string' || !obj.title.trim()) return null;
+  if (typeof obj.alphaTex !== 'string' || !obj.alphaTex.trim()) return null;
+  const tuningId =
+    typeof obj.tuningId === 'string' && VALID_TUNING_IDS.has(obj.tuningId)
+      ? obj.tuningId
+      : 'standard';
+  return {
+    title: obj.title.trim(),
+    style: typeof obj.style === 'string' && obj.style.trim() ? obj.style.trim() : '综合',
+    tuningId,
+    bpm: typeof obj.bpm === 'number' ? clampBpm(obj.bpm) : 90,
+    alphaTex: obj.alphaTex.trim(),
+    notes: typeof obj.notes === 'string' && obj.notes.trim() ? obj.notes.trim() : undefined,
   };
 }

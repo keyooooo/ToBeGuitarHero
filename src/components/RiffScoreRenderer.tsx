@@ -18,14 +18,21 @@ function toStaveProfile(mode: ScoreViewMode): alphaTab.StaveProfile {
   return alphaTab.StaveProfile.ScoreTab;
 }
 
-function buildAlphaTexSource(alphaTex: string, tuningId: string, bpm: number): string {
+export function buildAlphaTexSource(alphaTex: string, tuningId: string, bpm: number): string {
   const trimmed = alphaTex.trim();
-  // If the user already wrote a full alphaTex document with '.' metadata separator, keep it as-is
-  if (/(^|\n)\s*\.\s*(\n|$)/.test(trimmed)) {
+  // Detect alphaTex metadata separator `.` either on its own line or inline (`\tempo 120 . 5.6.8`)
+  if (/(^|\s)\.(?=\s|$)/.test(trimmed)) {
     return trimmed;
   }
   const tuning = TUNING_PRESETS.find((t) => t.id === tuningId) ?? TUNING_PRESETS[0];
   return `\\tempo ${bpm}\n\\tuning ${tuning.alphaTexTuning}\n.\n${trimmed}`;
+}
+
+export function buildSmuflFontSources(baseUrl: string): Map<alphaTab.FontFileFormat, string> {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  return new Map([
+    [alphaTab.FontFileFormat.Woff2, `${normalizedBase}alphatab/font/Bravura.woff2`],
+  ]);
 }
 
 export default function RiffScoreRenderer({
@@ -47,9 +54,15 @@ export default function RiffScoreRenderer({
     el.innerHTML = '';
 
     const isDark = theme === 'dark';
+    const baseUrl = import.meta.env.BASE_URL.endsWith('/')
+      ? import.meta.env.BASE_URL
+      : `${import.meta.env.BASE_URL}/`;
+    const fontBase = `${baseUrl}alphatab/font/`;
+
     const settings = new alphaTab.Settings();
     settings.core.useWorkers = false;
-    settings.core.fontDirectory = '/alphatab/font/';
+    settings.core.fontDirectory = fontBase;
+    settings.core.smuflFontSources = buildSmuflFontSources(import.meta.env.BASE_URL);
     settings.core.engine = 'svg';
     settings.display.staveProfile = toStaveProfile(viewMode);
     settings.display.layoutMode = alphaTab.LayoutMode.Page;
@@ -72,11 +85,18 @@ export default function RiffScoreRenderer({
     try {
       api = new alphaTab.AlphaTabApi(el, settings);
       api.error.on((err) => {
-        setRenderError(`谱面语法解析失败：${err.message || '请检查 alphaTex 语法（例如 5.6.8 表示 6弦5品八分音符）'}`);
+        if (gpBuffer) {
+          setRenderError(`无法解析该 Guitar Pro 文件：${err.message || '文件可能损坏或版本不受支持'}`);
+        } else {
+          setRenderError(`谱面语法解析失败：${err.message || '请检查 alphaTex 语法（例如 5.6.8 表示 6弦5品八分音符）'}`);
+        }
       });
 
       if (gpBuffer) {
-        api.load(new Uint8Array(gpBuffer.slice(0)));
+        const loaded = api.load(new Uint8Array(gpBuffer.slice(0)));
+        if (!loaded) {
+          setRenderError('无法加载该 Guitar Pro 文件，请确认文件为有效的 .gp / .gp5 / .gpx 吉他谱。');
+        }
       } else {
         const source = buildAlphaTexSource(alphaTex, tuningId, bpm);
         api.tex(source);

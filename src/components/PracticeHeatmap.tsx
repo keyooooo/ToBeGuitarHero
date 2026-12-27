@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatDateKey } from '../lib/storage';
 import type { DailyJournalEntry } from '../types';
@@ -12,15 +12,24 @@ interface PracticeHeatmapProps {
 
 const DAYS_PER_WINDOW = 30;
 
-export function parseDateKey(dateKey: string): Date {
+export function parseDateKeyUtcMs(dateKey: string): number {
   const [y, m, d] = dateKey.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
 }
 
-export function addDays(date: Date, days: number): Date {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
+export function diffDaysUtc(startKey: string, endKey: string): number {
+  return Math.round((parseDateKeyUtcMs(endKey) - parseDateKeyUtcMs(startKey)) / 86400000);
+}
+
+export function computeWindowIndexForDate(startKey: string, targetKey: string): number {
+  const diff = Math.max(0, diffDaysUtc(startKey, targetKey));
+  return Math.floor(diff / DAYS_PER_WINDOW);
+}
+
+function addDaysUtcToLocalDate(startKey: string, offsetDays: number): Date {
+  const ms = parseDateKeyUtcMs(startKey) + offsetDays * 86400000;
+  const utc = new Date(ms);
+  return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate());
 }
 
 export function buildMonthlyHeatmapWindow(params: {
@@ -30,8 +39,7 @@ export function buildMonthlyHeatmapWindow(params: {
   journals: Record<string, DailyJournalEntry>;
 }) {
   const { startDateKey, todayKey, windowIndex, journals } = params;
-  const anchor = parseDateKey(startDateKey);
-  const windowStart = addDays(anchor, windowIndex * DAYS_PER_WINDOW);
+  const baseOffset = windowIndex * DAYS_PER_WINDOW;
   const days: Array<{
     date: string;
     dayNum: number;
@@ -42,11 +50,11 @@ export function buildMonthlyHeatmapWindow(params: {
   }> = [];
 
   for (let i = 0; i < DAYS_PER_WINDOW; i++) {
-    const d = addDays(windowStart, i);
+    const d = addDaysUtcToLocalDate(startDateKey, baseOffset + i);
     const key = formatDateKey(d);
     days.push({
       date: key,
-      dayNum: windowIndex * DAYS_PER_WINDOW + i + 1,
+      dayNum: baseOffset + i + 1,
       monthDayLabel: `${d.getMonth() + 1}/${d.getDate()}`,
       minutes: journals[key]?.totalMinutes ?? 0,
       isFuture: key > todayKey,
@@ -84,13 +92,13 @@ export function computePracticeStreak(journals: Record<string, DailyJournalEntry
   return streak;
 }
 
-function getHeatColor(minutes: number, isFuture: boolean): string {
-  if (isFuture) return 'var(--heat-future)';
-  if (minutes <= 0) return 'var(--heat-0)';
-  if (minutes < 15) return 'var(--heat-1)';
-  if (minutes < 30) return 'var(--heat-2)';
-  if (minutes < 45) return 'var(--heat-3)';
-  return 'var(--heat-4)';
+function getHeatColors(minutes: number, isFuture: boolean): { bg: string; fg: string } {
+  if (isFuture) return { bg: 'var(--heat-future)', fg: 'var(--text-muted)' };
+  if (minutes <= 0) return { bg: 'var(--heat-0)', fg: 'var(--text-secondary)' };
+  if (minutes < 15) return { bg: 'var(--heat-1)', fg: 'var(--heat-ink-1)' };
+  if (minutes < 30) return { bg: 'var(--heat-2)', fg: 'var(--heat-ink-2)' };
+  if (minutes < 45) return { bg: 'var(--heat-3)', fg: 'var(--heat-ink-3)' };
+  return { bg: 'var(--heat-4)', fg: 'var(--heat-ink-4)' };
 }
 
 export function PracticeHeatmap({
@@ -101,7 +109,6 @@ export function PracticeHeatmap({
 }: PracticeHeatmapProps) {
   const todayKey = formatDateKey();
 
-  // Compute earliest start date (either stored journeyStartDate or earliest existing log)
   const effectiveStartKey = useMemo(() => {
     const activeDates = Object.keys(journals)
       .filter((k) => (journals[k]?.totalMinutes ?? 0) > 0 || (journals[k]?.completions.length ?? 0) > 0)
@@ -111,14 +118,21 @@ export function PracticeHeatmap({
     return journeyStartDate;
   }, [journals, journeyStartDate]);
 
-  const currentWindowForToday = useMemo(() => {
-    const startMs = parseDateKey(effectiveStartKey).getTime();
-    const todayMs = parseDateKey(todayKey).getTime();
-    const diffDays = Math.max(0, Math.floor((todayMs - startMs) / 86400000));
-    return Math.floor(diffDays / DAYS_PER_WINDOW);
-  }, [effectiveStartKey, todayKey]);
+  const currentWindowForToday = useMemo(
+    () => computeWindowIndexForDate(effectiveStartKey, todayKey),
+    [effectiveStartKey, todayKey],
+  );
 
   const [windowIndex, setWindowIndex] = useState<number>(currentWindowForToday);
+
+  // Keep visible month synced when start date changes (e.g. backup import) or user jumps to selectedDate
+  useEffect(() => {
+    const targetWindow = Math.min(
+      currentWindowForToday,
+      computeWindowIndexForDate(effectiveStartKey, selectedDate),
+    );
+    setWindowIndex(targetWindow);
+  }, [effectiveStartKey, currentWindowForToday, selectedDate]);
 
   const { days, rangeLabel } = useMemo(
     () =>
@@ -144,6 +158,15 @@ export function PracticeHeatmap({
             第 {windowIndex + 1} 个月练琴进度
           </h2>
           <span className="mono-num text-xs text-[var(--text-muted)]">{rangeLabel}</span>
+          {windowIndex !== currentWindowForToday && (
+            <button
+              type="button"
+              onClick={() => setWindowIndex(currentWindowForToday)}
+              className="text-xs text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              回到本月
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -154,7 +177,7 @@ export function PracticeHeatmap({
                 key={m}
                 className="h-2.5 w-2.5 rounded-[2px]"
                 style={{
-                  backgroundColor: getHeatColor(m, false),
+                  backgroundColor: getHeatColors(m, false).bg,
                   border: '1px solid var(--border-subtle)',
                 }}
               />
@@ -177,9 +200,10 @@ export function PracticeHeatmap({
             </button>
             <button
               type="button"
-              onClick={() => setWindowIndex((w) => w + 1)}
+              disabled={windowIndex >= currentWindowForToday}
+              onClick={() => setWindowIndex((w) => Math.min(currentWindowForToday, w + 1))}
               aria-label="下一个月"
-              className="btn-tactile flex h-6 w-6 items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+              className="btn-tactile flex h-6 w-6 items-center justify-center text-[var(--text-secondary)] disabled:opacity-30 cursor-pointer"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -190,8 +214,7 @@ export function PracticeHeatmap({
       <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-10">
         {days.map((day) => {
           const selected = day.date === selectedDate;
-          const bg = getHeatColor(day.minutes, day.isFuture);
-          const highIntensity = !day.isFuture && day.minutes >= 30;
+          const colors = getHeatColors(day.minutes, day.isFuture);
           return (
             <button
               key={day.date}
@@ -206,7 +229,7 @@ export function PracticeHeatmap({
               aria-label={`${day.date} 练习 ${day.minutes} 分钟`}
               className="btn-tactile mono-num flex h-9 flex-col items-center justify-center rounded-md text-[10px] leading-tight cursor-pointer disabled:cursor-default"
               style={{
-                backgroundColor: bg,
+                backgroundColor: colors.bg,
                 border: selected
                   ? '1.5px solid var(--accent)'
                   : day.isToday
@@ -214,17 +237,13 @@ export function PracticeHeatmap({
                     : day.isFuture
                       ? '1px dashed var(--border-subtle)'
                       : '1px solid var(--border-subtle)',
-                color: day.isFuture
-                  ? 'var(--text-muted)'
-                  : highIntensity
-                    ? '#ffffff'
-                    : 'var(--text-secondary)',
+                color: colors.fg,
                 opacity: day.isFuture ? 0.55 : 1,
               }}
             >
               <span className="font-medium">{day.monthDayLabel}</span>
               {day.minutes > 0 ? (
-                <span className="text-[9px] opacity-90">{day.minutes}m</span>
+                <span className="text-[9px] font-medium">{day.minutes}m</span>
               ) : day.isToday ? (
                 <span className="text-[9px] font-semibold">今</span>
               ) : null}

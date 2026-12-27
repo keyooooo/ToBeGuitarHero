@@ -168,6 +168,7 @@ export function TransportBar({
         {/* Play / Pause */}
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onTogglePlay}
           title="启停节拍器 (空格 Space)"
           className="btn-tactile flex h-9 items-center gap-1.5 rounded-md px-3 text-sm font-semibold cursor-pointer"
@@ -191,6 +192,7 @@ export function TransportBar({
         >
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setBpm(config.bpm - 2)}
             aria-label="降低 BPM"
             className="btn-tactile flex h-8 w-7 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -223,6 +225,7 @@ export function TransportBar({
           </div>
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setBpm(config.bpm + 2)}
             aria-label="提高 BPM"
             className="btn-tactile flex h-8 w-7 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -233,6 +236,7 @@ export function TransportBar({
 
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={handleTapTempo}
           title="连续点击测速"
           className="btn-tactile hidden h-8 items-center rounded-md border px-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] sm:flex cursor-pointer"

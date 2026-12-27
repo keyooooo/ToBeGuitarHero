@@ -45,6 +45,7 @@ export function RiffLibraryView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [addedDrillToast, setAddedDrillToast] = useState<string | null>(null);
   const [gpPreview, setGpPreview] = useState<{ name: string; buffer: ArrayBuffer } | null>(null);
+  const [gpImportError, setGpImportError] = useState<string | null>(null);
   const gpInputRef = useRef<HTMLInputElement>(null);
 
   const selectedRiff = useMemo(
@@ -84,6 +85,7 @@ export function RiffLibraryView({
     if (selectedId === id) {
       setSelectedId(next[0]?.id ?? null);
     }
+    setEditorMode('closed');
     setConfirmDeleteId(null);
   };
 
@@ -102,9 +104,15 @@ export function RiffLibraryView({
 
   const handleImportGpFile = async (file: File | undefined) => {
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    setGpPreview({ name: file.name, buffer });
-    setEditorMode('closed');
+    setGpImportError(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      setGpPreview({ name: file.name, buffer });
+      setEditorMode('closed');
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setGpImportError(`读取 .gp 文件失败：${err instanceof Error ? err.message : '无法读取本地文件'}`);
+    }
   };
 
   return (
@@ -153,8 +161,22 @@ export function RiffLibraryView({
         </div>
       </div>
 
+      {gpImportError && (
+        <div
+          className="rounded-lg border px-3 py-2 text-xs"
+          style={{
+            backgroundColor: 'var(--danger-soft)',
+            borderColor: 'var(--danger-border)',
+            color: 'var(--danger)',
+          }}
+        >
+          {gpImportError}
+        </div>
+      )}
+
       {editorMode !== 'closed' && (
         <RiffEditorForm
+          key={editorMode === 'edit' ? `edit-${selectedRiff?.id ?? 'none'}` : 'create'}
           initial={editorMode === 'edit' ? selectedRiff : null}
           onCancel={() => setEditorMode('closed')}
           onSubmit={handleSaveRiff}
@@ -200,6 +222,7 @@ export function RiffLibraryView({
                       setGpPreview(null);
                       setSelectedId(riff.id);
                       setEditorMode('closed');
+                      setConfirmDeleteId(null);
                     }}
                     className="btn-tactile flex w-full flex-col gap-1 p-3.5 text-left cursor-pointer"
                     style={{

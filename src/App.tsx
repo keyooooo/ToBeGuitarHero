@@ -16,9 +16,9 @@ import { PracticeDashboard } from './components/PracticeDashboard';
 import { RiffLibraryView } from './components/RiffLibraryView';
 import { SettingsModal } from './components/SettingsModal';
 import { TransportBar } from './components/TransportBar';
+import { usePracticeSession } from './hooks/usePracticeSession';
 import type { SuggestedDrill, SuggestedRiff } from './lib/aiActions';
 import { fetchAiProxyStatus, type AiProxyStatus } from './lib/aiClient';
-import { audioEngine, type BeatTickEvent } from './lib/audioEngine';
 import {
   clampBpm,
   createEmptyJournal,
@@ -32,14 +32,12 @@ import {
   loadDrills,
   loadJournals,
   loadJourneyStartDate,
-  loadMetronome,
   loadRiffs,
   loadTheme,
   saveAiSettings,
   saveDrills,
   saveJournals,
   saveJourneyStartDate,
-  saveMetronome,
   saveRiffs,
   saveTheme,
   subscribeStorageErrors,
@@ -50,7 +48,6 @@ import type {
   AiSettings,
   DailyJournalEntry,
   GuitarRiff,
-  MetronomeConfig,
   NavSection,
   PracticeDrill,
   ThemeMode,
@@ -69,25 +66,13 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
-  // Metronome state
-  const [metronome, setMetronome] = useState<MetronomeConfig>(() => loadMetronome());
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [lastBeat, setLastBeat] = useState<BeatTickEvent | null>(null);
+  const session = usePracticeSession();
 
-  // Practice, Riffs & Journals
   const [drills, setDrills] = useState<PracticeDrill[]>(() => loadDrills());
   const [riffs, setRiffs] = useState<GuitarRiff[]>(() => loadRiffs());
   const [journals, setJournals] = useState<Record<string, DailyJournalEntry>>(() => loadJournals());
   const [journeyStartDate, setJourneyStartDate] = useState<string>(() => loadJourneyStartDate());
-  const [activeTimer, setActiveTimer] = useState<{
-    drillId: string;
-    drillTitle: string;
-    remainingSeconds: number;
-    running: boolean;
-  } | null>(null);
-  const [timerChimeCount, setTimerChimeCount] = useState(0);
 
-  // AI Tutor & Settings
   const [aiSettings, setAiSettings] = useState<AiSettings>(() => loadAiSettings());
   const [proxyStatus, setProxyStatus] = useState<AiProxyStatus>({
     proxyAvailable: true,
@@ -110,11 +95,6 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    saveMetronome(metronome);
-    audioEngine.updateConfig(metronome);
-  }, [metronome]);
-
-  useEffect(() => {
     saveDrills(drills);
   }, [drills]);
 
@@ -135,39 +115,10 @@ export default function App() {
   }, [aiSettings]);
 
   useEffect(() => {
-    void fetchAiProxyStatus().then((status) => {
-      setProxyStatus(status);
-    });
+    void fetchAiProxyStatus().then((status) => setProxyStatus(status));
   }, []);
 
-  useEffect(() => {
-    audioEngine.setCallbacks(
-      (evt) => setLastBeat(evt),
-      (newBpm) => setMetronome((prev) => ({ ...prev, bpm: newBpm })),
-    );
-    return () => {
-      audioEngine.stopMetronome();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (timerChimeCount > 0) {
-      audioEngine.playGuitarTone(659.25, 0.7);
-    }
-  }, [timerChimeCount]);
-
-  const toggleMetronome = useCallback(() => {
-    if (audioEngine.getIsPlaying()) {
-      audioEngine.stopMetronome();
-      setIsPlaying(false);
-      setActiveTimer((prev) => (prev && prev.running ? { ...prev, running: false } : prev));
-    } else {
-      audioEngine.startMetronome(metronome);
-      setIsPlaying(true);
-    }
-  }, [metronome]);
-
-  // Global keyboard shortcuts with focus, modal, and scrolling-surface isolation
+  // Global keyboard shortcuts with modal, interactive-control, and scrolling isolation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (settingsOpen) return;
@@ -182,7 +133,7 @@ export default function App() {
 
       if (e.code === 'Space' && !isInteractiveElement) {
         e.preventDefault();
-        toggleMetronome();
+        session.toggleMetronome();
         return;
       }
 
@@ -196,94 +147,12 @@ export default function App() {
       if (arrowMatches) {
         e.preventDefault();
         const delta = e.key === 'ArrowUp' ? 2 : -2;
-        setMetronome((prev) => ({ ...prev, bpm: clampBpm(prev.bpm + delta) }));
+        session.setMetronome((prev) => ({ ...prev, bpm: clampBpm(prev.bpm + delta) }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleMetronome, settingsOpen, activeNav, aiOpen]);
-
-  // Practice countdown tick
-  useEffect(() => {
-    if (!activeTimer || !activeTimer.running) return;
-    const id = window.setInterval(() => {
-      setActiveTimer((prev) => {
-        if (!prev || !prev.running) return prev;
-        if (prev.remainingSeconds <= 1) {
-          setTimerChimeCount((c) => c + 1);
-          return { ...prev, remainingSeconds: 0, running: false };
-        }
-        return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [activeTimer?.running]);
-
-  /** Toggle active drill: start -> pause (stops timer & metronome) -> resume */
-  const handleToggleDrill = (drill: PracticeDrill) => {
-    if (activeTimer?.drillId === drill.id) {
-      if (activeTimer.running) {
-        setActiveTimer({ ...activeTimer, running: false });
-        if (audioEngine.getIsPlaying()) {
-          audioEngine.stopMetronome();
-          setIsPlaying(false);
-        }
-      } else {
-        const nextRemaining =
-          activeTimer.remainingSeconds > 0 ? activeTimer.remainingSeconds : drill.targetMinutes * 60;
-        const nextConfig: MetronomeConfig = { ...metronome, bpm: drill.currentBpm };
-        setMetronome(nextConfig);
-        setActiveTimer({ ...activeTimer, remainingSeconds: nextRemaining, running: true });
-        if (!audioEngine.getIsPlaying()) {
-          audioEngine.startMetronome(nextConfig);
-          setIsPlaying(true);
-        }
-      }
-      return;
-    }
-
-    const nextConfig: MetronomeConfig = { ...metronome, bpm: drill.currentBpm };
-    setMetronome(nextConfig);
-    setActiveTimer({
-      drillId: drill.id,
-      drillTitle: drill.title,
-      remainingSeconds: drill.targetMinutes * 60,
-      running: true,
-    });
-    if (!audioEngine.getIsPlaying()) {
-      audioEngine.startMetronome(nextConfig);
-      setIsPlaying(true);
-    }
-  };
-
-  const handleToggleTimerPause = () => {
-    setActiveTimer((prev) => {
-      if (!prev) return null;
-      if (prev.remainingSeconds === 0) return null;
-      const nextRunning = !prev.running;
-      if (!nextRunning && audioEngine.getIsPlaying()) {
-        audioEngine.stopMetronome();
-        setIsPlaying(false);
-      } else if (nextRunning && !audioEngine.getIsPlaying()) {
-        audioEngine.startMetronome(metronome);
-        setIsPlaying(true);
-      }
-      return { ...prev, running: nextRunning };
-    });
-  };
-
-  const handleLoadBpmToMetronome = (bpm: number) => {
-    const nextConfig: MetronomeConfig = { ...metronome, bpm: clampBpm(bpm) };
-    setMetronome(nextConfig);
-    if (!audioEngine.getIsPlaying()) {
-      audioEngine.startMetronome(nextConfig);
-      setIsPlaying(true);
-    }
-  };
-
-  const handleDeleteDrillSideEffect = (drillId: string) => {
-    setActiveTimer((prev) => (prev?.drillId === drillId ? null : prev));
-  };
+  }, [session.toggleMetronome, session.setMetronome, settingsOpen, activeNav, aiOpen]);
 
   const handleAddSuggestedDrill = useCallback((suggested: SuggestedDrill) => {
     setDrills((prev) => [
@@ -313,7 +182,7 @@ export default function App() {
     if (payload.riffs) setRiffs(payload.riffs);
     if (payload.journals) setJournals(payload.journals);
     if (payload.journeyStartDate) setJourneyStartDate(payload.journeyStartDate);
-    if (payload.metronome) setMetronome(payload.metronome);
+    if (payload.metronome) session.setMetronome(payload.metronome);
   };
 
   const handleAppendToTodayJournal = useCallback((snippet: string) => {
@@ -356,19 +225,19 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TransportBar
-        config={metronome}
-        onChangeConfig={setMetronome}
-        isPlaying={isPlaying}
-        onTogglePlay={toggleMetronome}
-        lastBeat={lastBeat}
+        config={session.metronome}
+        onChangeConfig={session.setMetronome}
+        isPlaying={session.isPlaying}
+        onTogglePlay={session.toggleMetronome}
+        lastBeat={session.lastBeat}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         aiOpen={aiOpen}
         onToggleAi={() => setAiOpen((v) => !v)}
         onOpenSettings={() => setSettingsOpen(true)}
-        activeTimer={activeTimer}
-        onToggleTimerPause={handleToggleTimerPause}
-        onDismissTimer={() => setActiveTimer(null)}
+        activeTimer={session.activeTimer}
+        onToggleTimerPause={session.toggleTimerPause}
+        onDismissTimer={session.dismissTimer}
       />
 
       {storageWarning && (
@@ -471,13 +340,19 @@ export default function App() {
               journals={journals}
               onChangeJournals={setJournals}
               journeyStartDate={journeyStartDate}
-              currentMetronomeBpm={metronome.bpm}
-              activeDrillId={activeTimer?.drillId ?? null}
-              activeTimerRunning={Boolean(activeTimer?.running)}
-              onToggleDrill={handleToggleDrill}
-              onDeleteDrillSideEffect={handleDeleteDrillSideEffect}
+              currentMetronomeBpm={session.metronome.bpm}
+              activeDrillId={session.activeTimer?.drillId ?? null}
+              activeTimerRunning={Boolean(session.activeTimer?.running)}
+              onToggleDrill={session.toggleDrill}
+              onDeleteDrillSideEffect={session.handleDrillDeleted}
               onExportBackupJson={() =>
-                exportFullBackupJson({ drills, riffs, journals, journeyStartDate, metronome })
+                exportFullBackupJson({
+                  drills,
+                  riffs,
+                  journals,
+                  journeyStartDate,
+                  metronome: session.metronome,
+                })
               }
               onRestoreBackup={handleRestoreBackup}
               onAskTutorWithWeeklySummary={handleAskWeeklySummary}
@@ -489,7 +364,7 @@ export default function App() {
               riffs={riffs}
               onChangeRiffs={setRiffs}
               theme={theme}
-              onLoadBpmToMetronome={handleLoadBpmToMetronome}
+              onLoadBpmToMetronome={session.loadBpmToMetronome}
               onAddRiffAsDrill={handleAddSuggestedDrill}
               onAskAi={handleAskAi}
             />

@@ -1,5 +1,6 @@
 import type { AiAttachment, AiMessage, AiSettings } from '../types';
 import { DEFAULT_KIMI_BASE_URL, DEFAULT_KIMI_MODEL } from './defaults';
+import { TUNING_PRESETS } from './musicTheory';
 
 export interface AiProxyStatus {
   proxyAvailable: boolean;
@@ -164,7 +165,7 @@ export async function streamAiReply(params: {
     '```guitar-drill',
     '{"title":"练习标题","category":"technique","targetMinutes":5,"currentBpm":75,"targetBpm":100,"notes":"简短要点"}',
     '```',
-    '5. 【可选段子谱提案】仅当学员想把某个具体吉他乐句/段子保存进「段子谱库」时，在回复末尾附上 alphaTex 格式的 JSON 代码块（alphaTex 中每个音符格式为 品格.弦号.时值，如 5.6.8 表示 6弦5品八分音符，小节用 | 分隔，tuningId 可选 standard/drop-d/eb-standard/d-standard/facgce/daeac#e/dadgad）：',
+    `5. 【可选段子谱提案】仅当学员想把某个具体吉他乐句/段子保存进「段子谱库」时，在回复末尾附上 alphaTex 格式的 JSON 代码块（alphaTex 中每个音符格式为 品格.弦号.时值，如 5.6.8 表示 6弦5品八分音符，小节用 | 分隔，tuningId 可选 ${TUNING_PRESETS.map((t) => t.id).join('/')}）：`,
     '```guitar-riff',
     '{"title":"段子标题","style":"Midwest Emo","tuningId":"facgce","bpm":112,"alphaTex":"0.6.8 3.5.8 0.4.8 0.3.8 0.2.8 0.1.8 0.2.8 0.3.8 |","notes":"动作提示"}',
     '```',

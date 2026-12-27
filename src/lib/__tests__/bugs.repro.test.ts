@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { audioEngine } from '../audioEngine';
 import { clampBpm, DEFAULT_METRONOME, parseClampedInt, sanitizeHttpUrl } from '../defaults';
-import { GuitarPitchDetector } from '../pitchDetector';
 import {
   DEFAULT_DRILLS,
   loadDrills,
@@ -118,26 +117,5 @@ describe('MVP Bug Regression Suite', () => {
       subdivision: 4,
     });
     expect(audioEngine.getEffectiveSubdivision()).toBe(2);
-  });
-
-  it('detects synthetic guitar string frequencies accurately and rejects silence', () => {
-    const detector = new GuitarPitchDetector();
-    const sampleRate = 44100;
-    const size = 4096;
-
-    const silence = new Float32Array(size);
-    expect(detector.detect(silence, sampleRate).frequency).toBeNull();
-
-    // Verify all 6 open electric guitar strings (E2..E4) plus 12th fret E5 without octave jumps
-    const targets = [82.41, 110.0, 146.83, 196.0, 246.94, 329.63, 659.25];
-    for (const freq of targets) {
-      const wave = new Float32Array(size);
-      for (let i = 0; i < size; i++) {
-        wave[i] = 0.5 * Math.sin((2 * Math.PI * freq * i) / sampleRate);
-      }
-      const res = detector.detect(wave, sampleRate);
-      expect(res.frequency).not.toBeNull();
-      expect(Math.abs((res.frequency ?? 0) - freq)).toBeLessThan(freq * 0.01);
-    }
   });
 });

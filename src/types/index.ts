@@ -1,6 +1,6 @@
 export type ThemeMode = 'dark' | 'light';
 
-export type NavSection = 'practice' | 'books' | 'fretboard' | 'tuner';
+export type NavSection = 'practice' | 'books' | 'fretboard';
 
 export type TimeSignature = '4/4' | '3/4' | '6/8';
 
@@ -15,6 +15,8 @@ export interface MetronomeConfig {
   pattern: DrumPattern;
   volume: number; // 0..1
   accentFirstBeat: boolean;
+  visualLatencyMs: number; // 0..400 ms Bluetooth audio-to-LED sync offset
+  outputDeviceId: string; // '' = system default audio output
   speedTrainer: {
     enabled: boolean;
     stepBpm: number;
@@ -65,11 +67,14 @@ export interface PdfBookMeta {
   addedAt: string;
 }
 
+export type ReasoningEffort = 'default' | 'low' | 'high' | 'max';
+
 export interface AiSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
   visionModel: string;
+  reasoningEffort: ReasoningEffort;
   useProxy: boolean;
   playerProfile: string;
 }
@@ -86,6 +91,7 @@ export interface AiMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  reasoning?: string;
   attachments?: AiAttachment[];
   createdAt: string;
 }

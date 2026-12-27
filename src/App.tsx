@@ -6,7 +6,6 @@ import {
   Grid3x3,
   PanelLeftClose,
   PanelLeftOpen,
-  Radio,
   X,
 } from 'lucide-react';
 import { AiTutorDrawer } from './components/AiTutorDrawer';
@@ -15,7 +14,6 @@ import { PdfLibraryView } from './components/PdfLibraryView';
 import { PracticeDashboard } from './components/PracticeDashboard';
 import { SettingsModal } from './components/SettingsModal';
 import { TransportBar } from './components/TransportBar';
-import { TunerView } from './components/TunerView';
 import { fetchAiProxyStatus, type AiProxyStatus } from './lib/aiClient';
 import { audioEngine, type BeatTickEvent } from './lib/audioEngine';
 import {
@@ -54,7 +52,6 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof CalendarChe
   { id: 'practice', label: '今日练琴', icon: CalendarCheck2 },
   { id: 'books', label: '教材书架', icon: BookOpen },
   { id: 'fretboard', label: '指板乐理', icon: Grid3x3 },
-  { id: 'tuner', label: '调音工具', icon: Radio },
 ];
 
 export default function App() {
@@ -409,8 +406,6 @@ export default function App() {
           )}
 
           {activeNav === 'fretboard' && <FretboardView onAskAi={handleAskAi} />}
-
-          {activeNav === 'tuner' && <TunerView />}
         </main>
 
         <AiTutorDrawer

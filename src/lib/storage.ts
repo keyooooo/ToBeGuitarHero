@@ -106,6 +106,8 @@ export function normalizeMetronomeConfig(raw: unknown): MetronomeConfig {
       : DEFAULT_METRONOME.pattern,
     volume: safeVol,
     accentFirstBeat: typeof obj.accentFirstBeat === 'boolean' ? obj.accentFirstBeat : DEFAULT_METRONOME.accentFirstBeat,
+    visualLatencyMs: safeInt(obj.visualLatencyMs, 0, 400, DEFAULT_METRONOME.visualLatencyMs),
+    outputDeviceId: typeof obj.outputDeviceId === 'string' ? obj.outputDeviceId : DEFAULT_METRONOME.outputDeviceId,
     speedTrainer: {
       enabled: typeof rawSt.enabled === 'boolean' ? rawSt.enabled : DEFAULT_METRONOME.speedTrainer.enabled,
       stepBpm: safeInt(rawSt.stepBpm, 1, 20, DEFAULT_METRONOME.speedTrainer.stepBpm),

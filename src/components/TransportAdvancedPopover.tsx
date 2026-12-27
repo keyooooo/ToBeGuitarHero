@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Bluetooth, RefreshCw, Volume2, VolumeX } from 'lucide-react';
+import {
+  audioEngine,
+  type AudioOutputDeviceInfo,
+  type AudioOutputDiagnostics,
+} from '../lib/audioEngine';
 import { parseClampedInt } from '../lib/defaults';
 import type { DrumPattern, MetronomeConfig, Subdivision, TimeSignature } from '../types';
 
@@ -27,10 +32,43 @@ export function TransportAdvancedPopover({
   onChangeConfig,
 }: TransportAdvancedPopoverProps) {
   const [maxBpmDraft, setMaxBpmDraft] = useState(String(config.speedTrainer.maxBpm));
+  const [devices, setDevices] = useState<AudioOutputDeviceInfo[]>([]);
+  const [labelsHidden, setLabelsHidden] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<AudioOutputDiagnostics>(() =>
+    audioEngine.getOutputDiagnostics(),
+  );
+  const [checkingDevices, setCheckingDevices] = useState(false);
+  const [outputStatus, setOutputStatus] = useState<string | null>(null);
 
   useEffect(() => {
     setMaxBpmDraft(String(config.speedTrainer.maxBpm));
   }, [config.speedTrainer.maxBpm]);
+
+  const scanOutputs = async () => {
+    setCheckingDevices(true);
+    try {
+      const res = await audioEngine.listAudioOutputDevices();
+      setDevices(res.devices);
+      setLabelsHidden(res.labelsHidden);
+      setDiagnostics(audioEngine.getOutputDiagnostics());
+      const bt = res.devices.find((d) => d.isBluetoothLikely);
+      if (bt) {
+        setOutputStatus(`已识别到疑似蓝牙/音箱设备：${bt.label}`);
+      } else if (res.labelsHidden) {
+        setOutputStatus('浏览器已按 Windows 默认音频输出播放（设备名称受浏览器隐私策略隐藏，点右上角「试音」可验证蓝牙音箱出声）');
+      } else if (res.devices.length > 0) {
+        setOutputStatus(`共检测到 ${res.devices.length} 个音频输出设备`);
+      } else {
+        setOutputStatus('将自动跟随 Windows 系统当前默认音频输出');
+      }
+    } finally {
+      setCheckingDevices(false);
+    }
+  };
+
+  useEffect(() => {
+    void scanOutputs();
+  }, []);
 
   const commitMaxBpm = () => {
     const nextMax = parseClampedInt(maxBpmDraft, 50, 240, config.speedTrainer.maxBpm);
@@ -40,9 +78,17 @@ export function TransportAdvancedPopover({
     });
     setMaxBpmDraft(String(nextMax));
   };
+
+  const handleSelectOutput = async (deviceId: string) => {
+    const ok = await audioEngine.setAudioOutputDevice(deviceId);
+    onChangeConfig({ ...config, outputDeviceId: deviceId });
+    setDiagnostics(audioEngine.getOutputDiagnostics());
+    setOutputStatus(ok ? '已切换浏览器音频输出设备' : '当前浏览器不支持单独指定输出，将跟随系统默认设备');
+  };
+
   return (
     <div
-      className="fixed right-4 top-16 z-50 w-80 rounded-xl border p-4"
+      className="fixed right-4 top-16 z-50 max-h-[82vh] w-80 overflow-y-auto rounded-xl border p-4"
       style={{
         backgroundColor: 'var(--bg-elevated)',
         borderColor: 'var(--border-strong)',
@@ -131,6 +177,102 @@ export function TransportAdvancedPopover({
             onChange={(e) => onChangeConfig({ ...config, volume: Number(e.target.value) })}
             className="w-full accent-[var(--accent)]"
           />
+        </div>
+
+        <div className="h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+
+        {/* Bluetooth Speaker & Visual Latency Sync */}
+        <div className="space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <Bluetooth className="h-3.5 w-3.5 text-[var(--accent)]" />
+              蓝牙音箱输出与声画校准
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => audioEngine.playAudioCheckBeep()}
+                className="btn-tactile rounded border px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] cursor-pointer"
+                style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }}
+              >
+                试音
+              </button>
+              <button
+                type="button"
+                onClick={() => void scanOutputs()}
+                title="重新检测音频输出设备"
+                aria-label="重新检测音频输出设备"
+                className="btn-tactile rounded border p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
+              >
+                <RefreshCw className={`h-3 w-3 ${checkingDevices ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {diagnostics.sinkIdSupported && devices.length > 0 && !labelsHidden && (
+            <select
+              aria-label="选择音频输出设备"
+              value={config.outputDeviceId}
+              onChange={(e) => void handleSelectOutput(e.target.value)}
+              className="w-full rounded border bg-[var(--bg-inset)] px-2 py-1.5 text-xs text-[var(--text-primary)] cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <option value="">跟随系统默认输出</option>
+              {devices.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.isBluetoothLikely ? `[蓝牙/音箱] ${d.label}` : d.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {outputStatus && (
+            <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+              {outputStatus}
+              {diagnostics.outputLatencyMs !== null && ` · 系统报告延迟约 ${diagnostics.outputLatencyMs}ms`}
+            </p>
+          )}
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--text-secondary)]">拍点 LED 蓝牙延迟补偿</span>
+              <span className="mono-num text-[var(--text-primary)]">{config.visualLatencyMs} ms</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={350}
+              step={10}
+              value={config.visualLatencyMs}
+              onChange={(e) => onChangeConfig({ ...config, visualLatencyMs: Number(e.target.value) })}
+              className="w-full accent-[var(--accent)]"
+            />
+            <div className="flex items-center gap-1.5">
+              {[
+                { label: '有线 0ms', val: 0 },
+                { label: '蓝牙 150ms', val: 150 },
+                { label: '蓝牙 220ms', val: 220 },
+              ].map((preset) => (
+                <button
+                  key={preset.val}
+                  type="button"
+                  onClick={() => onChangeConfig({ ...config, visualLatencyMs: preset.val })}
+                  className="btn-tactile mono-num flex-1 rounded border py-0.5 text-[11px] cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      config.visualLatencyMs === preset.val ? 'var(--accent-soft)' : 'var(--bg-panel)',
+                    borderColor:
+                      config.visualLatencyMs === preset.val ? 'var(--accent-border)' : 'var(--border-subtle)',
+                    color:
+                      config.visualLatencyMs === preset.val ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />

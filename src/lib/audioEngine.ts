@@ -1,7 +1,5 @@
 import type { MetronomeConfig } from '../types';
 import { DEFAULT_METRONOME, getBeatsPerBar } from './defaults';
-import { frequencyToPitch, type DetectedPitch } from './musicTheory';
-import { GuitarPitchDetector } from './pitchDetector';
 
 export interface BeatTickEvent {
   beatIndex: number;
@@ -12,8 +10,26 @@ export interface BeatTickEvent {
   bpm: number;
 }
 
+export interface AudioOutputDeviceInfo {
+  deviceId: string;
+  label: string;
+  isBluetoothLikely: boolean;
+}
+
+export interface AudioOutputDiagnostics {
+  sinkIdSupported: boolean;
+  activeSinkId: string;
+  outputLatencyMs: number | null;
+  baseLatencyMs: number | null;
+}
+
+type SinkCapableAudioContext = AudioContext & {
+  sinkId?: string;
+  setSinkId?: (sinkId: string) => Promise<void>;
+};
+
 const RESYNC_LAG_SECONDS = 0.15;
-const MIC_ANALYSIS_INTERVAL_MS = 60; // ~16 Hz keeps main thread light
+const BLUETOOTH_NAME_RE = /bluetooth|bt\b|a2dp|hands-free|amp|marshall|fender|boss|katana|positive grid|spark|nux|mooer|blackstar|yamaha|thr|jbl|bose|sony|edifier|蓝牙|音箱|音响/i;
 
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
@@ -32,14 +48,6 @@ class StudioAudioEngine {
   private config: MetronomeConfig = { ...DEFAULT_METRONOME };
   private onBeat?: (evt: BeatTickEvent) => void;
   private onAutoBpmChange?: (newBpm: number) => void;
-
-  // Mic tuner state
-  private micSessionId = 0;
-  private micStream: MediaStream | null = null;
-  private analyser: AnalyserNode | null = null;
-  private micSource: MediaStreamAudioSourceNode | null = null;
-  private micRafId: number | null = null;
-  private pitchDetector = new GuitarPitchDetector();
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -72,7 +80,91 @@ class StudioAudioEngine {
   }
 
   public updateConfig(next: MetronomeConfig) {
+    const prevDevice = this.config.outputDeviceId;
     this.config = next;
+    if (this.ctx && next.outputDeviceId !== prevDevice) {
+      void this.applySinkId(this.ctx, next.outputDeviceId);
+    }
+  }
+
+  private async applySinkId(ctx: AudioContext, deviceId: string): Promise<boolean> {
+    const sinkCtx = ctx as SinkCapableAudioContext;
+    if (typeof sinkCtx.setSinkId !== 'function') return false;
+    try {
+      await sinkCtx.setSinkId(deviceId || '');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async setAudioOutputDevice(deviceId: string): Promise<boolean> {
+    this.config = { ...this.config, outputDeviceId: deviceId };
+    const ctx = this.ensureContext();
+    return this.applySinkId(ctx, deviceId);
+  }
+
+  public async listAudioOutputDevices(): Promise<{
+    devices: AudioOutputDeviceInfo[];
+    labelsHidden: boolean;
+  }> {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+      return { devices: [], labelsHidden: true };
+    }
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const outputs = all.filter((d) => d.kind === 'audiooutput');
+    const labelsHidden = outputs.length > 0 && outputs.every((d) => !d.label);
+    const devices: AudioOutputDeviceInfo[] = outputs.map((d, idx) => {
+      const label =
+        d.label ||
+        (d.deviceId === 'default'
+          ? '系统默认音频输出（跟随 Windows 当前蓝牙/扬声器）'
+          : `音频输出设备 ${idx + 1}`);
+      return {
+        deviceId: d.deviceId,
+        label,
+        isBluetoothLikely: BLUETOOTH_NAME_RE.test(label),
+      };
+    });
+    return { devices, labelsHidden };
+  }
+
+  public getOutputDiagnostics(): AudioOutputDiagnostics {
+    const ctx = this.ctx as SinkCapableAudioContext | null;
+    const sinkIdSupported =
+      typeof AudioContext !== 'undefined' &&
+      typeof (AudioContext.prototype as SinkCapableAudioContext).setSinkId === 'function';
+    const outputLatencyMs =
+      ctx && typeof ctx.outputLatency === 'number' && ctx.outputLatency > 0
+        ? Math.round(ctx.outputLatency * 1000)
+        : null;
+    const baseLatencyMs =
+      ctx && typeof ctx.baseLatency === 'number' && ctx.baseLatency > 0
+        ? Math.round(ctx.baseLatency * 1000)
+        : null;
+    return {
+      sinkIdSupported,
+      activeSinkId: ctx?.sinkId ?? this.config.outputDeviceId ?? '',
+      outputLatencyMs,
+      baseLatencyMs,
+    };
+  }
+
+  /** Play a short two-note guitar chime to verify sound reaches the connected Bluetooth amp */
+  public playAudioCheckBeep() {
+    const ctx = this.ensureContext();
+    if (this.config.outputDeviceId) {
+      void this.applySinkId(ctx, this.config.outputDeviceId);
+    }
+    const savedVol = this.config.volume;
+    if (savedVol <= 0.001) {
+      this.config = { ...this.config, volume: 0.6 };
+      this.playGuitarTone(329.63, 0.55);
+      this.config = { ...this.config, volume: savedVol };
+      return;
+    }
+    this.playGuitarTone(329.63, 0.55);
+    window.setTimeout(() => this.playGuitarTone(440, 0.65), 140);
   }
 
   public setCallbacks(
@@ -94,6 +186,9 @@ class StudioAudioEngine {
     this.currentSub = 0;
     this.currentBar = 1;
     this.nextNoteTime = ctx.currentTime + 0.05;
+    if (this.config.outputDeviceId) {
+      void this.applySinkId(ctx, this.config.outputDeviceId);
+    }
     this.createFreshMetronomeBus(ctx);
 
     this.timerId = window.setInterval(() => this.scheduler(), 25);
@@ -176,7 +271,11 @@ class StudioAudioEngine {
       }
     }
 
-    const delayMs = Math.max(0, (time - ctx.currentTime) * 1000);
+    const visualOffsetMs = Math.max(
+      0,
+      Math.min(400, Number.isFinite(this.config.visualLatencyMs) ? this.config.visualLatencyMs : 0),
+    );
+    const delayMs = Math.max(0, (time - ctx.currentTime) * 1000 + visualOffsetMs);
     const tid = window.setTimeout(() => {
       this.pendingBeatTimers.delete(tid);
       if (!this.isPlaying || this.sessionId !== activeSession) return;
@@ -421,75 +520,6 @@ class StudioAudioEngine {
     osc2.start(now);
     osc1.stop(now + duration + 0.03);
     osc2.stop(now + duration + 0.03);
-  }
-
-  /** Start browser microphone pitch detection with cancellation token & ~16Hz throttling */
-  public async startMicTuner(onPitch: (pitch: DetectedPitch | null, rms: number) => void): Promise<void> {
-    this.stopMicTuner();
-    const currentMicSession = this.micSessionId;
-
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      throw new Error('当前浏览器环境不支持麦克风采集（需 localhost 或 HTTPS 环境）。');
-    }
-
-    const ctx = this.ensureContext();
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
-
-    // If stopMicTuner() was called while user was clicking Allow, release mic immediately
-    if (this.micSessionId !== currentMicSession) {
-      stream.getTracks().forEach((t) => t.stop());
-      return;
-    }
-
-    this.micStream = stream;
-    this.micSource = ctx.createMediaStreamSource(stream);
-    this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 4096;
-    this.micSource.connect(this.analyser);
-
-    const buffer = new Float32Array(this.analyser.fftSize);
-    const sampleRate = ctx.sampleRate;
-    let lastAnalyzeMs = 0;
-
-    const tick = (nowMs: number) => {
-      if (!this.analyser || this.micSessionId !== currentMicSession) return;
-      if (nowMs - lastAnalyzeMs >= MIC_ANALYSIS_INTERVAL_MS) {
-        lastAnalyzeMs = nowMs;
-        this.analyser.getFloatTimeDomainData(buffer);
-        const { frequency, rms } = this.pitchDetector.detect(buffer, sampleRate);
-        if (frequency && frequency >= 65 && frequency <= 1400) {
-          onPitch(frequencyToPitch(frequency), rms);
-        } else {
-          onPitch(null, rms);
-        }
-      }
-      this.micRafId = window.requestAnimationFrame(tick);
-    };
-
-    this.micRafId = window.requestAnimationFrame(tick);
-  }
-
-  public stopMicTuner() {
-    this.micSessionId += 1;
-    if (this.micRafId !== null) {
-      window.cancelAnimationFrame(this.micRafId);
-      this.micRafId = null;
-    }
-    if (this.micSource) {
-      this.micSource.disconnect();
-      this.micSource = null;
-    }
-    this.analyser = null;
-    if (this.micStream) {
-      this.micStream.getTracks().forEach((t) => t.stop());
-      this.micStream = null;
-    }
   }
 }
 

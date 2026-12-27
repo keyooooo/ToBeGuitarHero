@@ -130,26 +130,3 @@ export function midiToNoteLabel(midi: number): string {
 export function midiToNoteName(midi: number): string {
   return NOTE_NAMES_SHARP[((midi % 12) + 12) % 12];
 }
-
-export interface DetectedPitch {
-  frequency: number;
-  midi: number;
-  noteName: string;
-  octave: number;
-  cents: number; // -50 .. +50
-}
-
-export function frequencyToPitch(freq: number): DetectedPitch {
-  const exactMidi = 69 + 12 * Math.log2(freq / 440);
-  const nearestMidi = Math.round(exactMidi);
-  const cents = Math.round((exactMidi - nearestMidi) * 100);
-  const noteName = NOTE_NAMES_SHARP[((nearestMidi % 12) + 12) % 12];
-  const octave = Math.floor(nearestMidi / 12) - 1;
-  return {
-    frequency: freq,
-    midi: nearestMidi,
-    noteName,
-    octave,
-    cents,
-  };
-}

@@ -12,8 +12,8 @@ ToBeGuitarHero is a local-first, open-source electric guitar practice workstatio
 
 ## Surfaces & Modes
 
-1. **Top Transport Bar (Operate)**: Always-present rhythm & audio control strip — precision Web Audio metronome, drum loops, Speed Trainer (auto BPM ramp), Gap Click (muted bars), Tap Tempo, and quick tuner access.
+1. **Top Transport Bar (Operate)**: Always-present rhythm & audio control strip — precision Web Audio metronome, drum loops, Speed Trainer (auto BPM ramp), Gap Click (muted bars), Tap Tempo, and Bluetooth speaker output / LED latency calibration.
 2. **Today's Practice & Journal (Operate / Read)**: Editable daily practice checklist linked to the transport bar BPM & session countdown, GitHub-style practice heatmap, BPM progress history, and Markdown daily practice journal with export/backup.
 3. **PDF Method Bookshelf (Read / Operate)**: Local IndexedDB bookshelf for personal guitar PDFs (never committed to Git), embedded PDF.js reader with optional dark eye-care mode, text selection ask-AI popover, and canvas region crop-to-ask for scanned tabs and chord diagrams.
-4. **Fretboard & Tuner (Operate)**: Interactive 24-fret electric guitar fretboard with scale/chord overlays, note-name/interval toggle, pluck audio synthesis, 6-string reference pitch player, and optional microphone chromatic tuner.
-5. **AI Guitar Tutor Drawer (Operate / Read)**: Slide-out streaming chat drawer powered by Kimi / OpenAI-compatible API via local Vite proxy (or zero-key prompt copy fallback), with one-click save to today's journal.
+4. **Fretboard & Theory (Operate)**: Interactive 15/24-fret electric guitar fretboard with scale/chord overlays, note-name/interval toggle, and pluck audio synthesis.
+5. **AI Guitar Tutor Drawer (Operate / Read)**: Slide-out streaming chat drawer powered by Kimi / OpenAI-compatible API via local Vite proxy (with reasoning effort toggle and zero-key prompt copy fallback), with one-click save to today's journal.

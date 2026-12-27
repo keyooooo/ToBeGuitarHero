@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
+  ArrowDown,
   Bot,
   Check,
   Copy,
@@ -58,9 +59,11 @@ export function AiTutorDrawer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
-  const scrollEndRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const isPinnedToBottomRef = useRef(true);
 
   const proxyMissing = settings.useProxy && !proxyStatus.proxyAvailable;
   const hasApiReady =
@@ -76,9 +79,36 @@ export function AiTutorDrawer({
     onConsumePending();
   }, [pendingPrompt, onConsumePending]);
 
+  // Smart sticky-bottom scroll: only follow streaming tokens if user hasn't scrolled up
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = feedRef.current;
+    if (!el || !isPinnedToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [messages, streaming]);
+
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const pinned = distanceFromBottom <= 44;
+    isPinnedToBottomRef.current = pinned;
+    setShowScrollBottom(!pinned);
+  };
+
+  const handleFeedWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY < 0) {
+      isPinnedToBottomRef.current = false;
+      setShowScrollBottom(true);
+    }
+  };
+
+  const scrollToBottom = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    isPinnedToBottomRef.current = true;
+    setShowScrollBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
 
   // Abort active stream if component unmounts
   useEffect(() => {
@@ -125,6 +155,8 @@ export function AiTutorDrawer({
     };
 
     const historySnapshot = [...messages];
+    isPinnedToBottomRef.current = true;
+    setShowScrollBottom(false);
     setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
     setInput('');
     setAttachments([]);
@@ -144,6 +176,13 @@ export function AiTutorDrawer({
         onChunk: (delta) => {
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + delta } : m)),
+          );
+        },
+        onReasoningChunk: (delta) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId ? { ...m, reasoning: (m.reasoning ?? '') + delta } : m,
+            ),
           );
         },
       });
@@ -214,7 +253,13 @@ export function AiTutorDrawer({
               border: `1px solid ${hasApiReady ? 'var(--ok-border)' : 'var(--border-subtle)'}`,
             }}
           >
-            {proxyMissing ? '代理不可用' : hasApiReady ? settings.model : '未配置 Key'}
+            {proxyMissing
+              ? '代理不可用'
+              : hasApiReady
+                ? settings.reasoningEffort !== 'default'
+                  ? `${settings.model} · ${settings.reasoningEffort}`
+                  : settings.model
+                : '未配置 Key'}
           </span>
         </div>
 
@@ -250,7 +295,13 @@ export function AiTutorDrawer({
         </div>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={feedRef}
+          onScroll={handleFeedScroll}
+          onWheel={handleFeedWheel}
+          className="flex-1 space-y-4 overflow-y-auto px-4 py-4"
+        >
         {proxyMissing && (
           <div
             className="rounded-lg border px-3 py-2 text-xs text-[var(--text-secondary)]"
@@ -342,12 +393,25 @@ export function AiTutorDrawer({
                   {isUser ? (
                     <p className="whitespace-pre-wrap text-sm text-[var(--text-primary)]">{msg.content}</p>
                   ) : (
-                    <div className="studio-prose">
-                      {msg.content ? (
-                        <ReactMarkdown>{msg.content}</ReactMarkdown>
-                      ) : (
-                        <span className="text-xs text-[var(--text-muted)]">私教思考中…</span>
+                    <div className="space-y-2">
+                      {msg.reasoning && (
+                        <details
+                          className="rounded-md border px-2.5 py-1.5 text-xs text-[var(--text-muted)]"
+                          style={{ backgroundColor: 'var(--bg-inset)', borderColor: 'var(--border-subtle)' }}
+                        >
+                          <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)]">
+                            {msg.content ? '查看私教思考过程' : '私教正在深度思考…'}
+                          </summary>
+                          <p className="mt-1.5 whitespace-pre-wrap leading-relaxed">{msg.reasoning}</p>
+                        </details>
                       )}
+                      <div className="studio-prose">
+                        {msg.content ? (
+                          <ReactMarkdown>{msg.content}</ReactMarkdown>
+                        ) : !msg.reasoning ? (
+                          <span className="text-xs text-[var(--text-muted)]">私教思考中…</span>
+                        ) : null}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -390,7 +454,24 @@ export function AiTutorDrawer({
             {errorMsg}
           </div>
         )}
-        <div ref={scrollEndRef} />
+        </div>
+
+        {showScrollBottom && messages.length > 0 && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            aria-label="回到底部查看最新回复"
+            className="btn-tactile absolute bottom-3 right-4 z-10 flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-popover)',
+            }}
+          >
+            <ArrowDown className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>{streaming ? '回到底部（生成中）' : '回到底部'}</span>
+          </button>
+        )}
       </div>
 
       <div className="border-t p-3" style={{ borderColor: 'var(--border-subtle)' }}>
